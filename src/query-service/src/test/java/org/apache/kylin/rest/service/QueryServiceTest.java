@@ -2383,6 +2383,24 @@ public class QueryServiceTest extends NLocalFileMetadataTestCase {
     }
 
     @Test
+    public void testQueryWhenHitBlacklistRegexReadLimit() throws Exception {
+        overwriteSystemProp("kylin.query.blacklist-enabled", "true");
+        String project = "default";
+        SQLBlacklistItem rule = new SQLBlacklistItem();
+        rule.setId("read-limit");
+        rule.setRegex("select .*");
+        SQLBlacklistManager.getInstance(getTestConfig()).addSqlBlacklistItem(project, rule);
+
+        SQLRequest request = new SQLRequest();
+        request.setProject(project);
+        request.setSql("select '" + StringUtils.repeat('a', 70000) + "'");
+        SQLResponse response = queryService.doQueryWithCache(request);
+        Assert.assertTrue(response.isException());
+        Assert.assertEquals("SQL blacklist regex evaluation limit exceeded for rule read-limit.",
+                response.getExceptionMessage());
+    }
+
+    @Test
     public void testQueryWhenHitBlacklistConcurrent() throws Exception {
         overwriteSystemProp("kylin.query.blacklist-enabled", "true");
         overwriteSystemProp("kylin.query.cache-enabled", "false");
@@ -2403,18 +2421,26 @@ public class QueryServiceTest extends NLocalFileMetadataTestCase {
         SQLBlacklistItem sqlBlacklistItem = new SQLBlacklistItem();
         sqlBlacklistItem.setId("1");
         sqlBlacklistItem.setConcurrentLimit(1);
-        sqlBlacklistItem.setSql("select count(*) from test_kylin_fact");
+        sqlBlacklistItem.setRegex("select count.* from test_kylin_fact");
         sqlBlacklistManager.addSqlBlacklistItem(project, sqlBlacklistItem);
 
-        SQLResponse resp = queryService.doQueryWithCache(request);
-        queryService.slowQueryDetector.queryStart("1"); // pretending that the query is started
-        Assert.assertFalse(resp.isException());
+        queryService.slowQueryDetector.queryStart("1", "another_project", sql);
+        try {
+            Assert.assertFalse(queryService.doQueryWithCache(request).isException());
+        } finally {
+            queryService.slowQueryDetector.queryEnd();
+        }
 
-        SQLResponse resp1 = queryService.doQueryWithCache(request);
-        Assert.assertTrue(resp1.isException());
-        Assert.assertEquals(
-                String.format(Locale.ROOT, MsgPicker.getMsg().getSqlBlackListQueryConcurrentLimitExceeded(), "1", 1),
-                resp1.getExceptionMessage());
+        queryService.slowQueryDetector.queryStart("2", "DEFAULT", sql);
+        try {
+            SQLResponse response = queryService.doQueryWithCache(request);
+            Assert.assertTrue(response.isException());
+            Assert.assertEquals(
+                    String.format(Locale.ROOT, MsgPicker.getMsg().getSqlBlackListQueryConcurrentLimitExceeded(), "1", 1),
+                    response.getExceptionMessage());
+        } finally {
+            queryService.slowQueryDetector.queryEnd();
+        }
     }
 
     @Test

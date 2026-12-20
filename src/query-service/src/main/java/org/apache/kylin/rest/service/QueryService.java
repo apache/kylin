@@ -212,7 +212,7 @@ public class QueryService extends BasicService implements CacheSignatureQuerySup
 
     public SQLResponse query(SQLRequest sqlRequest) throws Exception {
         try {
-            slowQueryDetector.queryStart(sqlRequest.getStopId());
+            slowQueryDetector.queryStart(sqlRequest.getStopId(), sqlRequest.getProject(), sqlRequest.getSql());
             markHighPriorityQueryIfNeeded();
 
             QueryParams queryParams = new QueryParams(NProjectManager.getProjectConfig(sqlRequest.getProject()),
@@ -917,11 +917,11 @@ public class QueryService extends BasicService implements CacheSignatureQuerySup
             return;
         }
         int concurrentLimit = sqlBlacklistItem.getConcurrentLimit();
-        if (concurrentLimit == 0) {
+        if (concurrentLimit <= 0) {
             throw new KylinException(BLACKLIST_QUERY_REJECTED, String.format(Locale.ROOT,
                     MsgPicker.getMsg().getSqlBlacklistQueryRejected(), sqlBlacklistItem.getId()));
         }
-        if (getSqlConcurrentCount(sqlBlacklistItem) >= concurrentLimit) {
+        if (hasReachedSqlConcurrentLimit(project, sqlBlacklistItem, concurrentLimit)) {
             throw new KylinException(BLACKLIST_EXCEEDED_CONCURRENT_LIMIT,
                     String.format(Locale.ROOT, MsgPicker.getMsg().getSqlBlackListQueryConcurrentLimitExceeded(),
                             sqlBlacklistItem.getId(), concurrentLimit));
@@ -933,20 +933,25 @@ public class QueryService extends BasicService implements CacheSignatureQuerySup
             SQLBlacklistManager sqlBlacklistManager = SQLBlacklistManager.getInstance(KylinConfig.getInstanceFromEnv());
             return sqlBlacklistManager.matchSqlBlacklist(project, sql);
         } catch (Exception e) {
+            if (e instanceof KylinException && BLACKLIST_QUERY_REJECTED.toErrorCode().getCodeString()
+                    .equals(((KylinException) e).getErrorCodeString())) {
+                throw (KylinException) e;
+            }
             logger.error("Match sql blacklist failed.", e);
             return null;
         }
     }
 
-    private int getSqlConcurrentCount(SQLBlacklistItem sqlBlacklistItem) {
+    private boolean hasReachedSqlConcurrentLimit(String project, SQLBlacklistItem sqlBlacklistItem, int concurrentLimit) {
         int concurrentCount = 0;
         Collection<SlowQueryDetector.QueryEntry> runningQueries = SlowQueryDetector.getRunningQueries().values();
         for (SlowQueryDetector.QueryEntry query : runningQueries) {
-            if (sqlBlacklistItem.match(query.getSql())) {
-                concurrentCount++;
+            if (project.equalsIgnoreCase(query.getProject()) && sqlBlacklistItem.match(query.getSql())
+                    && ++concurrentCount >= concurrentLimit) {
+                return true;
             }
         }
-        return concurrentCount;
+        return false;
     }
 
     boolean isACLDisabledOrAdmin(String project, QueryContext.AclInfo aclInfo) {

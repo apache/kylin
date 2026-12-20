@@ -18,17 +18,27 @@
 
 package org.apache.kylin.query.blacklist;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import static org.apache.kylin.common.exception.ServerErrorCode.BLACKLIST_QUERY_REJECTED;
+import static org.apache.kylin.common.exception.ServerErrorCode.INVALID_PARAMETER;
 
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.util.RandomUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
 
 @JsonAutoDetect(fieldVisibility = Visibility.NONE, getterVisibility = Visibility.NONE, isGetterVisibility = Visibility.NONE, setterVisibility = Visibility.NONE)
 public class SQLBlacklistItem implements java.io.Serializable {
+
+    private static final Logger logger = LoggerFactory.getLogger(SQLBlacklistItem.class);
+    static final int MAX_REGEX_CHAR_READS = 65536;
 
     @JsonProperty("id")
     private String id;
@@ -61,9 +71,30 @@ public class SQLBlacklistItem implements java.io.Serializable {
     }
 
     public void setRegex(String regex) {
+        Pattern compiled = regex == null ? null : compileRegex(regex);
         this.regex = regex;
-        if (null != this.regex) {
-            pattern = Pattern.compile(regex);
+        this.pattern = compiled;
+    }
+
+    @JsonSetter("regex")
+    private void loadRegex(String regex) {
+        try {
+            setRegex(regex);
+        } catch (KylinException e) {
+            // Keep legacy rules editable and preserve their exact SQL match.
+            this.regex = regex;
+            this.pattern = null;
+            logger.warn("Ignoring saved SQL blacklist regex: {}", e.getMessage());
+        }
+    }
+
+    private static Pattern compileRegex(String regex) {
+        try {
+            return Pattern.compile(regex);
+        } catch (PatternSyntaxException e) {
+            throw new KylinException(INVALID_PARAMETER, "Invalid SQL blacklist regex: " + e.getDescription());
+        } catch (StackOverflowError e) {
+            throw new KylinException(INVALID_PARAMETER, "SQL blacklist regex is too deeply nested.");
         }
     }
 
@@ -79,14 +110,15 @@ public class SQLBlacklistItem implements java.io.Serializable {
         if (null != this.sql && this.sql.equals(sql)) {
             return true;
         }
-        if (null == this.regex) {
+        if (pattern == null || sql == null) {
             return false;
         }
-        if (null == this.pattern) {
-            this.pattern = Pattern.compile(regex);
+        try {
+            return pattern.matcher(new BudgetedSql(sql, 0, sql.length(), new ReadBudget())).matches();
+        } catch (ReadLimitExceeded | StackOverflowError e) {
+            throw new KylinException(BLACKLIST_QUERY_REJECTED,
+                    "SQL blacklist regex evaluation limit exceeded for rule " + id + '.');
         }
-        Matcher matcher = this.pattern.matcher(sql);
-        return matcher.matches();
     }
 
     public int getConcurrentLimit() {
@@ -95,5 +127,65 @@ public class SQLBlacklistItem implements java.io.Serializable {
 
     public void setConcurrentLimit(int concurrentLimit) {
         this.concurrentLimit = concurrentLimit;
+    }
+
+    // Charge reads across all views of this input. This is not a wall-clock timeout.
+    private static final class BudgetedSql implements CharSequence {
+        private final String sql;
+        private final int start;
+        private final int end;
+        private final ReadBudget budget;
+
+        private BudgetedSql(String sql, int start, int end, ReadBudget budget) {
+            this.sql = sql;
+            this.start = start;
+            this.end = end;
+            this.budget = budget;
+        }
+
+        @Override
+        public int length() {
+            return end - start;
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (index < 0 || index >= length()) {
+                throw new IndexOutOfBoundsException();
+            }
+            budget.spend(1);
+            return sql.charAt(start + index);
+        }
+
+        @Override
+        public CharSequence subSequence(int from, int to) {
+            if (from < 0 || to > length() || from > to) {
+                throw new IndexOutOfBoundsException();
+            }
+            return new BudgetedSql(sql, start + from, start + to, budget);
+        }
+
+        @Override
+        public String toString() {
+            budget.spend(length());
+            return sql.substring(start, end);
+        }
+    }
+
+    private static final class ReadBudget {
+        private int remaining = MAX_REGEX_CHAR_READS;
+
+        private void spend(int count) {
+            remaining -= count;
+            if (remaining < 0) {
+                throw new ReadLimitExceeded();
+            }
+        }
+    }
+
+    private static final class ReadLimitExceeded extends RuntimeException {
+        private ReadLimitExceeded() {
+            super(null, null, false, false);
+        }
     }
 }

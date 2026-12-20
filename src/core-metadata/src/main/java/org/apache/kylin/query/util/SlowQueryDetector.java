@@ -77,11 +77,15 @@ public class SlowQueryDetector extends Thread {
     }
 
     public void queryStart(String stopId) {
+        QueryContext context = QueryContext.current();
+        queryStart(stopId, context.getProject(), context.getUserSQL());
+    }
+
+    public void queryStart(String stopId, String project, String sql) {
+        QueryContext context = QueryContext.current();
         runningQueries.put(currentThread(),
-                new QueryEntry(System.currentTimeMillis(), currentThread(), QueryContext.current().getQueryId(),
-                        QueryContext.current().getUserSQL(), stopId, false,
-                        QueryContext.current().getQueryTagInfo().isAsyncQuery(), false, null,
-                        CancelFlag.getContextCancelFlag()));
+                new QueryEntry(System.currentTimeMillis(), currentThread(), context.getQueryId(), project, sql, stopId,
+                        false, context.getQueryTagInfo().isAsyncQuery(), false, null, CancelFlag.getContextCancelFlag()));
     }
 
     public void addJobIdForAsyncQueryJob(String jobId) {
@@ -186,6 +190,7 @@ public class SlowQueryDetector extends Thread {
         final long startTime;
         final Thread thread;
         final String queryId;
+        final String project;
         final String sql;
         final String stopId;
         boolean isStopByUser;

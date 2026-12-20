@@ -20,6 +20,7 @@ package org.apache.kylin.rest.service;
 
 import java.io.IOException;
 
+import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.guava30.shaded.common.collect.Lists;
 import org.apache.kylin.junit.annotation.MetadataInfo;
 import org.apache.kylin.rest.request.SQLBlacklistItemRequest;
@@ -131,6 +132,19 @@ class QuerySQLBlacklistServiceTest {
 
         // sql
         Assertions.assertNotNull(service.checkConflictSql("default", itemRequest(id1, null, "d", 0)));
+    }
+
+    @Test
+    void testInvalidRegexRejectedOnAllWritePaths() throws IOException {
+        val saved = service.saveSqlBlacklist(blacklistRequest(itemRequest(null, "select.*", null, 0)));
+        String id = saved.getBlacklistItems().get(0).getId();
+        val invalid = itemRequest(id, "[", null, 0);
+
+        Assertions.assertThrows(KylinException.class, () -> service.saveSqlBlacklist(blacklistRequest(invalid)));
+        Assertions.assertThrows(KylinException.class, () -> service.addSqlBlacklistItem("default", invalid));
+        Assertions.assertThrows(KylinException.class, () -> service.updateSqlBlacklistItem("default", invalid));
+        Assertions.assertEquals(1, service.getSqlBlacklist("default").getBlacklistItems().size());
+        Assertions.assertEquals("select.*", service.getItemById("default", invalid).getRegex());
     }
 
     @Test
