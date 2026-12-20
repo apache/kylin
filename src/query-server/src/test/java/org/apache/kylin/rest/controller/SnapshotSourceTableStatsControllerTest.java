@@ -19,10 +19,17 @@
 package org.apache.kylin.rest.controller;
 
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON;
+import static org.apache.kylin.common.exception.ServerErrorCode.PERMISSION_DENIED;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
+import org.apache.kylin.common.KylinConfig;
+import org.apache.kylin.common.exception.KylinException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.junit.annotation.MetadataInfo;
+import org.apache.kylin.rest.constant.Constant;
 import org.apache.kylin.rest.request.SnapshotSourceTableStatsRequest;
 import org.apache.kylin.rest.response.SnapshotSourceTableStatsResponse;
 import org.apache.kylin.rest.service.SnapshotSourceTableStatsService;
@@ -34,7 +41,10 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -63,6 +73,7 @@ class SnapshotSourceTableStatsControllerTest {
 
     @AfterEach
     public void destroy() throws Exception {
+        SecurityContextHolder.clearContext();
         autoCloseable.close();
     }
 
@@ -75,17 +86,54 @@ class SnapshotSourceTableStatsControllerTest {
         return request;
     }
 
-    @Test
-    void sourceTableStats() throws Exception {
-        val request = mockSnapshotSourceTableStatsRequest();
-        val response = Mockito.mock(SnapshotSourceTableStatsResponse.class);
-        when(snapshotSourceTableStatsService.checkSourceTableStats(request.getProject(), request.getDatabase(),
-                request.getTable(), request.getSnapshotPartitionCol())).thenReturn(response);
-        mockMvc.perform(MockMvcRequestBuilders.post("/api/snapshots/source_table_stats")
+    private MockHttpServletRequestBuilder sourceTableStatsRequest(SnapshotSourceTableStatsRequest request)
+            throws Exception {
+        return MockMvcRequestBuilders.post("/api/snapshots/source_table_stats")
                 .contentType(MediaType.APPLICATION_JSON).content(JsonUtil.writeValueAsString(request))
-                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk());
-        Mockito.verify(snapshotSourceTableStatsController).sourceTableStats(Mockito.any());
+                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON));
+    }
+
+    @Test
+    void sourceTableStatsAcceptsServiceToken() throws Exception {
+        val token = KylinConfig.getInstanceFromEnv().getBroadcastToken();
+        assertSourceTableStatsSucceeds(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest())
+                .header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, token));
+    }
+
+    @Test
+    void sourceTableStatsAcceptsGlobalAdmin() throws Exception {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("admin", null, Constant.ROLE_ADMIN));
+        assertSourceTableStatsSucceeds(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest()));
+    }
+
+    private void assertSourceTableStatsSucceeds(MockHttpServletRequestBuilder request) throws Exception {
+        when(snapshotSourceTableStatsService.checkSourceTableStats("default", "database", "table", "partition", null))
+                .thenReturn(new SnapshotSourceTableStatsResponse(true));
+        mockMvc.perform(request).andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.need_refresh").value(true));
+    }
+
+    @Test
+    void sourceTableStatsRejectsAnonymousRequest() throws Exception {
+        assertSourceTableStatsDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest()));
+    }
+
+    @Test
+    void sourceTableStatsRejectsRegularUserWithInvalidToken() throws Exception {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("user", null, Constant.IDENTITY_USER));
+        assertSourceTableStatsDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest())
+                .header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, "invalid-token"));
+    }
+
+    private void assertSourceTableStatsDenied(MockHttpServletRequestBuilder request) throws Exception {
+        mockMvc.perform(request).andExpect(result -> {
+            assertTrue(result.getResolvedException() instanceof KylinException);
+            assertEquals(PERMISSION_DENIED.toErrorCode().getCodeString(),
+                    ((KylinException) result.getResolvedException()).getErrorCodeString());
+        });
+        Mockito.verifyNoInteractions(snapshotSourceTableStatsService);
     }
 
     @Test

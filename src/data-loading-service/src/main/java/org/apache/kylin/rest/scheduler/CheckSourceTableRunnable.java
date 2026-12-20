@@ -27,8 +27,10 @@ import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
+import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.exception.KylinRuntimeException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.guava30.shaded.common.collect.Maps;
@@ -58,8 +60,10 @@ public class CheckSourceTableRunnable extends AbstractSchedulerRunnable {
     public void checkTable() {
         try {
             val split = tableIdentity.split("\\.");
+            // Send the service credential only to the deployment-configured address.
+            val systemConfig = KylinConfig.readSystemKylinConfig();
             val url = String.format(Locale.ROOT, "http://%s/kylin/api/snapshots/source_table_stats",
-                    config.getServerAddress());
+                    systemConfig.getServerAddress());
             val req = Maps.newHashMap();
             req.put("project", project);
             val length = split.length;
@@ -80,6 +84,7 @@ public class CheckSourceTableRunnable extends AbstractSchedulerRunnable {
             log.debug("checkTableNeedRefresh request: {}", req);
             val httpHeaders = new HttpHeaders();
             httpHeaders.add(HttpHeaders.CONTENT_TYPE, HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON);
+            httpHeaders.set(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, systemConfig.getBroadcastToken());
             httpHeaders.add(org.apache.http.HttpHeaders.TIMEOUT, "");
             val exchange = restTemplate.exchange(url, HttpMethod.POST,
                     new HttpEntity<>(JsonUtil.writeValueAsBytes(req), httpHeaders), String.class);

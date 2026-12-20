@@ -21,12 +21,14 @@ package org.apache.kylin.rest.controller;
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_JSON;
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON;
 
+import javax.servlet.http.HttpServletRequest;
 import javax.validation.Valid;
 
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.rest.request.SnapshotSourceTableStatsRequest;
 import org.apache.kylin.rest.response.EnvelopeResponse;
 import org.apache.kylin.rest.response.SnapshotSourceTableStatsResponse;
+import org.apache.kylin.rest.security.InternalRpcSecurity;
 import org.apache.kylin.rest.service.SnapshotSourceTableStatsService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -53,7 +55,8 @@ public class SnapshotSourceTableStatsController extends NBasicController {
     @PostMapping(value = "source_table_stats")
     @ResponseBody
     public EnvelopeResponse<SnapshotSourceTableStatsResponse> sourceTableStats(
-            @Valid @RequestBody SnapshotSourceTableStatsRequest request) {
+            @Valid @RequestBody SnapshotSourceTableStatsRequest request, HttpServletRequest servletRequest) {
+        InternalRpcSecurity.requireGlobalAdminOrServiceToken(servletRequest);
         log.debug("sourceTableStats request : {}", request);
         val project = checkProjectName(request.getProject());
         val response = snapshotSourceTableStatsService.checkSourceTableStats(project, request.getDatabase(),
