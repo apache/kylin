@@ -89,8 +89,7 @@ public class NAsyncQueryControllerV2 extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<List<List<String>>> metadata(@PathVariable("query_id") String queryId,
             @RequestParam(value = "project", required = false) String project) throws IOException {
-        return new EnvelopeResponse<>(KylinException.CODE_SUCCESS,
-                asyncQueryService.getMetaData(searchProject(project, queryId), queryId), "");
+        return asyncQueryController.metadata(null, queryId, searchProject(project, queryId));
     }
 
     @ApiOperation(value = "fileStatus", tags = { "QE" }, notes = "Update URL: file_status")

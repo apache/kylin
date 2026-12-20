@@ -19,6 +19,7 @@
 package org.apache.kylin.rest.controller;
 
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_V2_JSON;
+import static org.apache.kylin.common.exception.ServerErrorCode.ACCESS_DENIED;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.ASYNC_QUERY_INCLUDE_HEADER_NOT_EMPTY;
 import static org.apache.kylin.rest.service.AsyncQueryService.QueryStatus.FAILED;
 import static org.apache.kylin.rest.service.AsyncQueryService.QueryStatus.MISS;
@@ -223,9 +224,30 @@ public class NAsyncQueryControllerV2Test extends NLocalFileMetadataTestCase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(JsonUtil.writeValueAsString(mockAsyncQuerySQLRequest()))
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk());
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.code").value(KylinException.CODE_SUCCESS));
 
-        Mockito.verify(nAsyncQueryControllerV2).metadata(Mockito.anyString(), Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectQueryPermission(PROJECT);
+        Mockito.verify(asyncQueryService).getMetaData(PROJECT, "123");
+    }
+
+    @Test
+    public void testMetadataRequiresProjectQueryPermission() throws Exception {
+        KylinException denied = new KylinException(ACCESS_DENIED, "Access is denied");
+        Mockito.doThrow(denied).when(aclEvaluate).checkProjectQueryPermission(PROJECT);
+
+        Assert.assertSame(denied, Assert.assertThrows(KylinException.class,
+                () -> nAsyncQueryControllerV2.metadata("123", null)));
+        Mockito.verify(asyncQueryService, Mockito.never()).getMetaData(Mockito.anyString(), Mockito.anyString());
+    }
+
+    @Test
+    public void testMetadataRequiresQueryOwnerOrAdmin() throws Exception {
+        Mockito.when(asyncQueryService.hasPermission("123", PROJECT)).thenReturn(false);
+
+        Assert.assertEquals(KylinException.CODE_UNAUTHORIZED, nAsyncQueryControllerV2.metadata("123", PROJECT).getCode());
+        Mockito.verify(aclEvaluate).checkProjectQueryPermission(PROJECT);
+        Mockito.verify(asyncQueryService, Mockito.never()).getMetaData(Mockito.anyString(), Mockito.anyString());
     }
 
     @Test
