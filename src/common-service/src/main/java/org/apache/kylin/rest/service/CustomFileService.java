@@ -29,6 +29,7 @@ import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARS
 import static org.apache.kylin.metadata.jar.JarTypeEnum.STREAMING_CUSTOM_PARSER;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.AccessController;
 import java.util.Objects;
 import java.util.ServiceLoader;
@@ -74,6 +75,8 @@ public class CustomFileService extends BasicService {
 
     @SneakyThrows
     public Set<String> uploadJar(MultipartFile jarFile, String project, String jarType) {
+        // Custom parsers run in the server JVM, outside the project permission boundary.
+        aclEvaluate.checkIsGlobalAdmin();
         aclEvaluate.checkProjectWritePermission(project);
         JarTypeEnum.validate(jarType);
 
@@ -83,13 +86,10 @@ public class CustomFileService extends BasicService {
 
     public String removeJar(String project, String jarName, String jarType) {
         aclEvaluate.checkProjectWritePermission(project);
-        JarTypeEnum.validate(jarType);
-
-        checkJarName(jarName);
         return removeStreamingCustomJar(project, jarName, jarType);
     }
 
-    public Set<String> uploadStreamingCustomJar(MultipartFile jarFile, String project, String jarType)
+    private Set<String> uploadStreamingCustomJar(MultipartFile jarFile, String project, String jarType)
             throws IOException {
         String jarPath = uploadCustomJar(jarFile, project, jarType);
         return loadParserJar(jarFile.getOriginalFilename(), jarPath, project);
@@ -97,7 +97,7 @@ public class CustomFileService extends BasicService {
 
     /**
      * check jar file is legal
-     * - jar file end with '.jar'
+     * - jar file name is a single path component ending with '.jar'
      * - jar file size < kylin.streaming.custom-jar-size
      * - The jar file does not exist in the metadata
      */
@@ -121,14 +121,19 @@ public class CustomFileService extends BasicService {
     public String uploadCustomJar(MultipartFile jarFile, String project, String jarType)
             throws KylinException, IOException {
         String jarName = jarFile.getOriginalFilename();
-        FileSystem fs = HadoopUtil.getWorkingFileSystem();
         String jarHdfsPath = getJarPath(project, jarName, jarType);
+        FileSystem fs = HadoopUtil.getWorkingFileSystem();
         Path path = new Path(jarHdfsPath);
-        try (FSDataOutputStream out = fs.create(path)) {
-            IOUtils.copyBytes(jarFile.getInputStream(), out, 4096, true);
+        boolean created = false;
+        try (FSDataOutputStream out = fs.create(path, false)) {
+            created = true;
+            try (InputStream in = jarFile.getInputStream()) {
+                IOUtils.copyBytes(in, out, 4096, false);
+            }
         } catch (IOException e) {
-            // delete hdfs jar file
-            HadoopUtil.deletePath(HadoopUtil.getCurrentConfiguration(), path);
+            if (created) {
+                HadoopUtil.deletePath(HadoopUtil.getCurrentConfiguration(), path);
+            }
             throw new KylinException(CUSTOM_PARSER_UPLOAD_JAR_FAILED, e);
         }
         log.info("uploaded jar file [{}] to [{}]", jarName, jarHdfsPath);
@@ -217,7 +222,7 @@ public class CustomFileService extends BasicService {
      * first check whether the class is referenced by the table. If so, it cannot be deleted
      */
     @SneakyThrows
-    public String removeStreamingCustomJar(String project, String jarName, String jarType) {
+    private String removeStreamingCustomJar(String project, String jarName, String jarType) {
         JarTypeEnum.validate(jarType);
         String jarPath = getJarPath(project, jarName, jarType);
         // remove from meta
@@ -235,13 +240,15 @@ public class CustomFileService extends BasicService {
     }
 
     private static String getJarPath(String project, String jarFileName, String jarType) {
+        checkJarName(jarFileName);
+        // Preserve the path string used by existing JAR metadata and the class loader.
         return KylinConfig.getInstanceFromEnv().getHdfsCustomJarPath(project, jarType) + jarFileName;
     }
 
-    private void checkJarName(String jarName) {
-        if (StringUtils.endsWith(jarName, ".jar")) {
-            return;
+    private static void checkJarName(String jarName) {
+        if (!StringUtils.endsWith(jarName, ".jar") || StringUtils.containsAny(jarName, "/\\:%?#")
+                || jarName.chars().anyMatch(Character::isISOControl)) {
+            throw new KylinException(CUSTOM_PARSER_NOT_JAR, jarName);
         }
-        throw new KylinException(CUSTOM_PARSER_NOT_JAR, jarName);
     }
 }

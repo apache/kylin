@@ -21,6 +21,7 @@ package org.apache.kylin.rest.service;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARSER_JAR_EXISTS;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARSER_JAR_TOO_LARGE;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARSER_NOT_JAR;
+import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARSER_UPLOAD_JAR_FAILED;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.CUSTOM_PARSER_UPLOAD_PARSER_LIMIT;
 import static org.apache.kylin.metadata.jar.JarTypeEnum.STREAMING_CUSTOM_PARSER;
 
@@ -47,6 +48,7 @@ import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 public class CustomFileServiceTest extends NLocalFileMetadataTestCase {
@@ -119,7 +121,43 @@ public class CustomFileServiceTest extends NLocalFileMetadataTestCase {
         MockMultipartFile jarFile = new MockMultipartFile(JAR_NAME, JAR_NAME, "multipart/form-data",
                 Files.newInputStream(Paths.get(JAR_ABS_PATH)));
         String jar = customFileService.uploadCustomJar(jarFile, PROJECT, JAR_TYPE);
-        Assert.assertNotNull(jar);
+        Assert.assertEquals(getTestConfig().getHdfsCustomJarPath(PROJECT, JAR_TYPE) + JAR_NAME, jar);
+    }
+
+    @Test
+    public void testUploadDoesNotReplaceExistingJar() throws IOException {
+        byte[] original = { 1 };
+        MockMultipartFile first = new MockMultipartFile("file", JAR_NAME, null, original);
+        Path path = new Path(customFileService.uploadCustomJar(first, PROJECT, JAR_TYPE));
+        MockMultipartFile second = new MockMultipartFile("file", JAR_NAME, null, new byte[] { 2 });
+
+        KylinException error = Assert.assertThrows(KylinException.class,
+                () -> customFileService.uploadCustomJar(second, PROJECT, JAR_TYPE));
+        Assert.assertEquals(CUSTOM_PARSER_UPLOAD_JAR_FAILED.getErrorCode().getCode(), error.getErrorCodeString());
+        Assert.assertArrayEquals(original, Files.readAllBytes(Paths.get(path.toUri())));
+    }
+
+    @Test
+    public void testJarNameMustBeSinglePathComponent() {
+        for (String name : new String[] { "packages/custom_parser.jar", "packages\\custom_parser.jar",
+                "parser:custom.jar", "parser#custom.jar", "parser%custom.jar", "parser?custom.jar", "parser\ncustom.jar" }) {
+            MockMultipartFile file = new MockMultipartFile("file", name, null, new byte[] { 1 });
+            KylinException uploadError = Assert.assertThrows(KylinException.class,
+                    () -> customFileService.uploadJar(file, PROJECT, JAR_TYPE));
+            KylinException removeError = Assert.assertThrows(KylinException.class,
+                    () -> customFileService.removeJar(PROJECT, name, JAR_TYPE));
+            Assert.assertEquals(CUSTOM_PARSER_NOT_JAR.getErrorCode().getCode(), uploadError.getErrorCodeString());
+            Assert.assertEquals(CUSTOM_PARSER_NOT_JAR.getErrorCode().getCode(), removeError.getErrorCodeString());
+        }
+    }
+
+    @Test
+    public void testUploadRequiresGlobalAdminBeforeHandlingFile() {
+        Mockito.doThrow(new AccessDeniedException("Access denied")).when(aclEvaluate).checkIsGlobalAdmin();
+        MockMultipartFile file = Mockito.mock(MockMultipartFile.class);
+
+        Assert.assertThrows(AccessDeniedException.class, () -> customFileService.uploadJar(file, PROJECT, JAR_TYPE));
+        Mockito.verifyNoInteractions(file);
     }
 
     @Test
