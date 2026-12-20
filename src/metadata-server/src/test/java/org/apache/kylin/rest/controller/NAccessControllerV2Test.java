@@ -19,21 +19,19 @@ package org.apache.kylin.rest.controller;
 
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_V2_JSON;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
-import org.apache.kylin.common.persistence.AclEntity;
 import org.apache.kylin.common.persistence.RootPersistentEntity;
 import org.apache.kylin.common.util.NLocalFileMetadataTestCase;
 import org.apache.kylin.guava30.shaded.common.collect.Lists;
 import org.apache.kylin.metadata.project.NProjectManager;
 import org.apache.kylin.metadata.project.ProjectInstance;
 import org.apache.kylin.metadata.user.ManagedUser;
+import org.apache.kylin.rest.config.AppConfig;
 import org.apache.kylin.rest.constant.Constant;
 import org.apache.kylin.rest.controller.v2.NAccessControllerV2;
 import org.apache.kylin.rest.response.AccessEntryResponse;
-import org.apache.kylin.rest.response.EnvelopeResponse;
 import org.apache.kylin.rest.response.OpenAccessGroupResponse;
 import org.apache.kylin.rest.response.OpenAccessUserResponse;
 import org.apache.kylin.rest.security.AclEntityType;
@@ -56,7 +54,6 @@ import org.springframework.security.acls.domain.GrantedAuthoritySid;
 import org.springframework.security.acls.domain.PrincipalSid;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
@@ -94,6 +91,7 @@ public class NAccessControllerV2Test extends NLocalFileMetadataTestCase {
     public void setup() {
         MockitoAnnotations.initMocks(this);
         mockMvc = MockMvcBuilders.standaloneSetup(nAccessControllerV2) //
+                .setMessageConverters(new AppConfig().mappingJackson2HttpMessageConverter())
                 .defaultRequest(MockMvcRequestBuilders.get("/")).build();
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
@@ -102,6 +100,7 @@ public class NAccessControllerV2Test extends NLocalFileMetadataTestCase {
 
     @After
     public void tearDown() {
+        SecurityContextHolder.clearContext();
         cleanupTestMetadata();
     }
 
@@ -121,88 +120,81 @@ public class NAccessControllerV2Test extends NLocalFileMetadataTestCase {
     }
 
     @Test
-    public void testGetAllAccessUsers() throws Exception {
-        String project = "default";
-        String userName = "user01";
+    public void testSystemAdminCanListAndFilterFullDirectory() throws Exception {
+        ManagedUser first = new ManagedUser("first", "unused", false, Collections.emptyList());
+        ManagedUser second = new ManagedUser("second", "unused", false, Collections.emptyList());
+        Mockito.when(userService.listUsers()).thenReturn(Lists.newArrayList(first, second));
+        Mockito.when(userGroupService.getAllUserGroups()).thenReturn(Lists.newArrayList("firstGroup", "secondGroup"));
+        Mockito.when(userGroupService.getGroupMembersByName("secondGroup")).thenReturn(Collections.singletonList(second));
+
         mockMvc.perform(MockMvcRequestBuilders.get("/api/access/all/users").contentType(MediaType.APPLICATION_JSON)
+                .param("pageOffset", "1").param("pageSize", "1")
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
-
-        Mockito.verify(nAccessControllerV2).getAllAccessUsers(null, null, 0, 10);
-
-        Mockito.doNothing().when(aclEvaluate).checkProjectAdminPermission(project);
-        mockMvc.perform(MockMvcRequestBuilders.get("/api/access/all/users").param("project", project)
-                .param("userName", userName).contentType(MediaType.APPLICATION_JSON)
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.size").value(2))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.users.length()").value(1))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.users[0].username").value("second"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.users[0].password").doesNotExist());
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/access/all/groups").contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
-                .andExpect(MockMvcResultMatchers.status().is5xxServerError()).andReturn();
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.size").value(2));
 
-        Mockito.verify(nAccessControllerV2).getAllAccessUsers(project, userName, 0, 10);
-
-        List<GrantedAuthority> authorities = new ArrayList<>();
-        ManagedUser user = new ManagedUser(userName, "123", false, authorities);
-        Authentication authentication = new TestingAuthenticationToken(user, userName, Constant.ROLE_ADMIN);
-        SecurityContextHolder.getContext().setAuthentication(authentication);
-        Mockito.doReturn(user).when(userService).loadUserByUsername(userName);
-        try {
-            nAccessControllerV2.getAllAccessUsers(project, userName, 0, 10);
-        } catch (Exception e) {
-            Assert.assertEquals(String.format(Locale.ROOT, "User '%s' does not exists.", userName), e.getMessage());
-        }
-
-        ProjectInstance projectInstance = NProjectManager.getInstance(getTestConfig()).getProject(project);
-        Mockito.doReturn(Lists.newArrayList(projectInstance)).when(projectService).getReadableProjects(project, true);
-        AccessEntryResponse accessEntryResponse = Mockito.mock(AccessEntryResponse.class);
-        AclEntity aclEntity = Mockito.mock(RootPersistentEntity.class);
-        PrincipalSid principalSid = Mockito.mock(PrincipalSid.class);
-        Mockito.doReturn(principalSid).when(accessEntryResponse).getSid();
-        Mockito.doReturn(userName).when(principalSid).getPrincipal();
-        Mockito.doReturn(aclEntity).when(accessService).getAclEntity(AclEntityType.PROJECT_INSTANCE,
-                projectInstance.getUuid());
-        Mockito.doReturn(Lists.newArrayList(accessEntryResponse)).when(accessService)
-                .generateAceResponsesByFuzzMatching(aclEntity, null, false);
-        EnvelopeResponse<OpenAccessUserResponse> envelopeResponse1 = nAccessControllerV2.getAllAccessUsers(project,
-                null, 0, 10);
-        Assert.assertNotNull(envelopeResponse1.getData());
+        OpenAccessUserResponse users = nAccessControllerV2.getAllAccessUsers("default", "SECOND", 0, 10).getData();
+        Assert.assertEquals(Collections.singletonList(second), users.getUsers());
+        OpenAccessGroupResponse groups = nAccessControllerV2.getAllAccessGroups("default", "secondGroup", 0, 10)
+                .getData();
+        Assert.assertEquals(1, groups.getSize());
+        Assert.assertEquals("secondGroup", groups.getGroups().get(0).getFirst());
+        Assert.assertEquals(Integer.valueOf(1), groups.getGroups().get(0).getSecond());
+        Mockito.verifyNoInteractions(aclEvaluate, accessService);
     }
 
     @Test
-    public void testGetAllAccessGroups() throws Exception {
+    public void testProjectScopedDirectoryListsAndFilters() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("reader", "unused"));
         String project = "default";
-        String groupName = "group01";
-        mockMvc.perform(MockMvcRequestBuilders.get("/api/access/all/groups").contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
-        Mockito.verify(nAccessControllerV2).getAllAccessGroups(null, null, 0, 10);
-
-        mockMvc.perform(MockMvcRequestBuilders.get("/api/access/all/groups").param("project", project)
-                .param("groupName", groupName).contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
-
-        Mockito.verify(nAccessControllerV2).getAllAccessGroups(project, groupName, 0, 10);
-
-        List<GrantedAuthority> authorities = new ArrayList<>();
-        ManagedUser user = new ManagedUser("user", "123", false, authorities);
-        Authentication authentication = new TestingAuthenticationToken(user, "user", Constant.ROLE_ADMIN);
-        Mockito.doReturn(Lists.newArrayList(user)).when(userGroupService).getGroupMembersByName(groupName);
-        EnvelopeResponse<OpenAccessGroupResponse> envelopeResponse = nAccessControllerV2.getAllAccessGroups(project,
-                groupName, 0, 10);
-        Assert.assertNotNull(envelopeResponse.getData());
-
         ProjectInstance projectInstance = NProjectManager.getInstance(getTestConfig()).getProject(project);
-        Mockito.doReturn(Lists.newArrayList(projectInstance)).when(projectService).getReadableProjects(project, true);
-        AccessEntryResponse accessEntryResponse = Mockito.mock(AccessEntryResponse.class);
-        AclEntity aclEntity = Mockito.mock(RootPersistentEntity.class);
-        GrantedAuthoritySid grantedAuthoritySid = Mockito.mock(GrantedAuthoritySid.class);
-        Mockito.doReturn(grantedAuthoritySid).when(accessEntryResponse).getSid();
-        Mockito.doReturn(groupName).when(grantedAuthoritySid).getGrantedAuthority();
-        Mockito.doReturn(aclEntity).when(accessService).getAclEntity(AclEntityType.PROJECT_INSTANCE,
-                projectInstance.getUuid());
-        Mockito.doReturn(Lists.newArrayList(accessEntryResponse)).when(accessService)
-                .generateAceResponsesByFuzzMatching(aclEntity, null, false);
-        EnvelopeResponse<OpenAccessGroupResponse> envelopeResponse1 = nAccessControllerV2.getAllAccessGroups(project,
-                null, 0, 10);
-        Assert.assertNotNull(envelopeResponse1.getData());
+        Mockito.when(aclEvaluate.hasProjectReadPermission(projectInstance)).thenReturn(true);
+        Mockito.when(aclEvaluate.hasProjectAdminPermission(project)).thenReturn(true);
+        Mockito.when(projectService.getReadableProjects(project, true))
+                .thenReturn(Collections.singletonList(projectInstance));
+        RootPersistentEntity aclEntity = Mockito.mock(RootPersistentEntity.class);
+        AccessEntryResponse userEntry = Mockito.mock(AccessEntryResponse.class);
+        AccessEntryResponse groupEntry = Mockito.mock(AccessEntryResponse.class);
+        ManagedUser user = new ManagedUser("visibleUser", "unused", false, Collections.emptyList());
+        Mockito.when(userEntry.getSid()).thenReturn(new PrincipalSid(user.getUsername()));
+        Mockito.when(groupEntry.getSid()).thenReturn(new GrantedAuthoritySid("visibleGroup"));
+        Mockito.when(userService.loadUserByUsername(user.getUsername())).thenReturn(user);
+        Mockito.when(userGroupService.getGroupMembersByName("visibleGroup")).thenReturn(Collections.singletonList(user));
+        Mockito.when(accessService.getAclEntity(AclEntityType.PROJECT_INSTANCE, projectInstance.getUuid()))
+                .thenReturn(aclEntity);
+        Mockito.when(accessService.generateAceResponsesByFuzzMatching(aclEntity, null, false))
+                .thenReturn(Lists.newArrayList(userEntry, groupEntry));
+
+        List<ManagedUser> expectedUsers = Collections.singletonList(user);
+        Assert.assertEquals(expectedUsers, nAccessControllerV2.getAllAccessUsers(null, null, 0, 10).getData().getUsers());
+        Assert.assertEquals(expectedUsers,
+                nAccessControllerV2.getAllAccessUsers(project, "VISIBLEUSER", 0, 10).getData().getUsers());
+        Assert.assertEquals(1, nAccessControllerV2.getAllAccessGroups(null, null, 0, 10).getData().getSize());
+        Assert.assertEquals(1, nAccessControllerV2.getAllAccessGroups(project, "visibleGroup", 0, 10).getData().getSize());
+        Assert.assertEquals(0, nAccessControllerV2.getAllAccessUsers(project, "otherUser", 0, 10).getData().getSize());
+        Assert.assertEquals(0, nAccessControllerV2.getAllAccessGroups(project, "otherGroup", 0, 10).getData().getSize());
+        Mockito.verify(userService, Mockito.never()).listUsers();
+        Mockito.verify(userService, Mockito.never()).loadUserByUsername("otherUser");
+        Mockito.verify(userGroupService, Mockito.never()).getAllUserGroups();
+        Mockito.verify(userGroupService, Mockito.never()).getGroupMembersByName("otherGroup");
+    }
+
+    @Test
+    public void testDirectoryIsEmptyWithoutProjectAccess() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("reader", "unused"));
+        for (String project : Lists.newArrayList(null, "default", "unknown-project")) {
+            Assert.assertEquals(0, nAccessControllerV2.getAllAccessUsers(project, "someUser", 0, 10).getData().getSize());
+            Assert.assertEquals(0,
+                    nAccessControllerV2.getAllAccessGroups(project, "someGroup", 0, 10).getData().getSize());
+        }
+        Mockito.verifyNoInteractions(accessService, userService, userGroupService);
     }
 
 }

@@ -156,10 +156,14 @@ public class NAccessControllerV2 extends NBasicController {
             @RequestParam(value = "pageOffset", required = false, defaultValue = "0") Integer pageOffset,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") Integer pageSize)
             throws IOException {
-        Set<ManagedUser> users = StringUtils.isNotEmpty(userName) ? Sets.newHashSet(checkAndGetUser(userName))
-                : getUsersOfProjects(getGrantedProjects(project));
+        List<ManagedUser> users = isAdmin() ? userService.listUsers()
+                : Lists.newArrayList(getUsersOfProjects(getGrantedProjects(project)));
+        if (StringUtils.isNotEmpty(userName)) {
+            users = users.stream().filter(user -> userName.equalsIgnoreCase(user.getUsername()))
+                    .collect(Collectors.toList());
+        }
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, new OpenAccessUserResponse(
-                PagingUtil.cutPage(Lists.newArrayList(users), pageOffset, pageSize), users.size()), "");
+                PagingUtil.cutPage(users, pageOffset, pageSize), users.size()), "");
     }
 
     @ApiOperation(value = "getAllAccessGroups", tags = { "MID" })
@@ -171,11 +175,16 @@ public class NAccessControllerV2 extends NBasicController {
             @RequestParam(value = "pageOffset", required = false, defaultValue = "0") Integer pageOffset,
             @RequestParam(value = "pageSize", required = false, defaultValue = "10") Integer pageSize)
             throws IOException {
-        List<Pair<String, Integer>> result = StringUtils.isNotEmpty(groupName)
-                ? Lists.newArrayList(Pair.newPair(groupName, userGroupService.getGroupMembersByName(groupName).size()))
+        Iterable<String> groups = isAdmin() ? userGroupService.getAllUserGroups()
                 : getUserGroupsOfProjects(getGrantedProjects(project));
+        List<Pair<String, Integer>> result = Lists.newArrayList();
+        for (String group : groups) {
+            if (StringUtils.isEmpty(groupName) || groupName.equals(group)) {
+                result.add(Pair.newPair(group, userGroupService.getGroupMembersByName(group).size()));
+            }
+        }
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, new OpenAccessGroupResponse(
-                PagingUtil.cutPage(Lists.newArrayList(result), pageOffset, pageSize), result.size()), "");
+                PagingUtil.cutPage(result, pageOffset, pageSize), result.size()), "");
     }
 
     private List<AccessEntryResponse> getAccessList(String type, String projectName, String nameSeg,
@@ -189,7 +198,9 @@ public class NAccessControllerV2 extends NBasicController {
         if (StringUtils.isBlank(projectName)) {
             return projectManager.listAllProjects().stream().map(ProjectInstance::getName)
                     .filter(name -> aclEvaluate.hasProjectAdminPermission(name)).collect(Collectors.toList());
-        } else if (aclEvaluate.hasProjectReadPermission(projectManager.getProject(projectName))) {
+        }
+        ProjectInstance project = projectManager.getProject(projectName);
+        if (project != null && aclEvaluate.hasProjectReadPermission(project)) {
             return Lists.newArrayList(projectName);
         }
         return Lists.newArrayList();
@@ -208,23 +219,17 @@ public class NAccessControllerV2 extends NBasicController {
         return allUsers;
     }
 
-    private List<Pair<String, Integer>> getUserGroupsOfProjects(List<String> projects) throws IOException {
-        List<Pair<String, Integer>> allUserGroups = Lists.newArrayList();
-        List<String> grantedGroups = Lists.newArrayList();
+    private Set<String> getUserGroupsOfProjects(List<String> projects) throws IOException {
+        Set<String> grantedGroups = Sets.newLinkedHashSet();
         for (String projectName : projects) {
             List<AccessEntryResponse> responses = getAccessList(AclEntityType.PROJECT_INSTANCE, projectName, null,
                     false);
             for (AccessEntryResponse response : responses) {
                 if (response.getSid() instanceof GrantedAuthoritySid) {
-                    String grantedAuthority = ((GrantedAuthoritySid) response.getSid()).getGrantedAuthority();
-                    if (!grantedGroups.contains(grantedAuthority)) {
-                        grantedGroups.add(grantedAuthority);
-                        allUserGroups.add(Pair.newPair(grantedAuthority,
-                                userGroupService.getGroupMembersByName(grantedAuthority).size()));
-                    }
+                    grantedGroups.add(((GrantedAuthoritySid) response.getSid()).getGrantedAuthority());
                 }
             }
         }
-        return allUserGroups;
+        return grantedGroups;
     }
 }
