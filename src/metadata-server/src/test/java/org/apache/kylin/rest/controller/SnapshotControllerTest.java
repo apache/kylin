@@ -19,11 +19,15 @@
 package org.apache.kylin.rest.controller;
 
 import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON;
+import static org.apache.kylin.common.exception.ServerErrorCode.PERMISSION_DENIED;
 import static org.apache.kylin.common.exception.code.ErrorCodeServer.SORT_BY_FIELD_NOT_EXIST;
 
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.kylin.common.KylinConfig;
+import org.apache.kylin.common.exception.KylinException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.common.util.NLocalFileMetadataTestCase;
 import org.apache.kylin.common.util.Pair;
@@ -50,6 +54,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -83,6 +88,7 @@ public class SnapshotControllerTest extends NLocalFileMetadataTestCase {
 
     @After
     public void tearDown() {
+        SecurityContextHolder.clearContext();
         cleanupTestMetadata();
     }
 
@@ -173,19 +179,52 @@ public class SnapshotControllerTest extends NLocalFileMetadataTestCase {
     }
 
     @Test
-    public void testRefreshSnapshotsAutomatic() throws Exception {
-        String project = "default";
-        Set<String> needBuildSnapshotTables = Sets.newHashSet("TEST_ACCOUNT");
-        SnapshotRequest request = new SnapshotRequest();
-        request.setProject(project);
-        request.setTables(needBuildSnapshotTables);
+    public void testRefreshSnapshotsAutomaticAcceptsGlobalAdmin() throws Exception {
+        assertAutoRefreshAllowed(autoRefreshRequest());
+    }
 
-        Mockito.doAnswer(x -> null).when(snapshotService).autoRefreshSnapshots(request, false);
-        mockMvc.perform(MockMvcRequestBuilders.put("/api/snapshots/auto_refresh")
+    @Test
+    public void testRefreshSnapshotsAutomaticAcceptsServiceToken() throws Exception {
+        SecurityContextHolder.clearContext();
+        assertAutoRefreshAllowed(autoRefreshRequest().header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER,
+                KylinConfig.getInstanceFromEnv().getBroadcastToken()));
+    }
+
+    @Test
+    public void testRefreshSnapshotsAutomaticRejectsAnonymousRequest() throws Exception {
+        SecurityContextHolder.clearContext();
+        assertAutoRefreshDenied(autoRefreshRequest());
+    }
+
+    @Test
+    public void testRefreshSnapshotsAutomaticRejectsRegularUserWithInvalidToken() throws Exception {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("user", null, Constant.IDENTITY_USER));
+        assertAutoRefreshDenied(autoRefreshRequest().header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER,
+                "invalid-token"));
+    }
+
+    private MockHttpServletRequestBuilder autoRefreshRequest() throws Exception {
+        SnapshotRequest request = new SnapshotRequest();
+        request.setProject("default");
+        request.setTables(Sets.newHashSet("TEST_ACCOUNT"));
+        return MockMvcRequestBuilders.put("/api/snapshots/auto_refresh")
                 .contentType(MediaType.APPLICATION_JSON).content(JsonUtil.writeValueAsString(request))
-                .accept(MediaType.parseMediaType(APPLICATION_PUBLIC_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk());
-        Mockito.verify(snapshotController).autoRefreshSnapshots(Mockito.any(SnapshotRequest.class));
+                .accept(MediaType.parseMediaType(APPLICATION_PUBLIC_JSON));
+    }
+
+    private void assertAutoRefreshAllowed(MockHttpServletRequestBuilder request) throws Exception {
+        mockMvc.perform(request).andExpect(MockMvcResultMatchers.status().isOk());
+        Mockito.verify(snapshotService).autoRefreshSnapshots(Mockito.any(SnapshotRequest.class), Mockito.eq(true));
+    }
+
+    private void assertAutoRefreshDenied(MockHttpServletRequestBuilder request) throws Exception {
+        mockMvc.perform(request).andExpect(result -> {
+            Assert.assertTrue(result.getResolvedException() instanceof KylinException);
+            Assert.assertEquals(PERMISSION_DENIED.toErrorCode().getCodeString(),
+                    ((KylinException) result.getResolvedException()).getErrorCodeString());
+        });
+        Mockito.verifyNoInteractions(snapshotService);
     }
 
     @Test

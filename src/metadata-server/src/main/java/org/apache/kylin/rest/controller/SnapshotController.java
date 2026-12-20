@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import javax.servlet.http.HttpServletRequest;
+
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinException;
@@ -49,6 +51,7 @@ import org.apache.kylin.rest.response.SnapshotColResponse;
 import org.apache.kylin.rest.response.SnapshotInfoResponse;
 import org.apache.kylin.rest.response.SnapshotPartitionsResponse;
 import org.apache.kylin.rest.response.TableNameResponse;
+import org.apache.kylin.rest.security.InternalRpcSecurity;
 import org.apache.kylin.rest.service.SnapshotService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -172,7 +175,9 @@ public class SnapshotController extends NBasicController {
     @ApiOperation(value = "refreshSnapshotsManually", tags = { "AI" }, notes = "refresh snapshots")
     @PutMapping(value = "auto_refresh")
     @ResponseBody
-    public EnvelopeResponse<JobInfoResponse> autoRefreshSnapshots(@RequestBody SnapshotRequest snapshotsRequest) {
+    public EnvelopeResponse<JobInfoResponse> autoRefreshSnapshots(@RequestBody SnapshotRequest snapshotsRequest,
+            HttpServletRequest servletRequest) {
+        InternalRpcSecurity.requireGlobalAdminOrServiceToken(servletRequest);
         logger.info("refreshSnapshotsAutomatic request: {}", snapshotsRequest);
         checkProjectName(snapshotsRequest.getProject());
         JobInfoResponse response = snapshotService.autoRefreshSnapshots(snapshotsRequest, true);

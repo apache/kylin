@@ -46,6 +46,7 @@ import org.apache.kylin.common.constant.LogConstant;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.exception.KylinRuntimeException;
 import org.apache.kylin.common.logging.SetLogCategory;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.ExecutorServiceUtil;
 import org.apache.kylin.common.util.HadoopUtil;
@@ -235,13 +236,16 @@ public class AutoRefreshSnapshotRunner implements Runnable {
 
     public void saveSnapshotViewMapping(String project, RestTemplate restTemplate) {
         try {
+            // Send the service credential only to the deployment-configured address.
+            val systemConfig = KylinConfig.readSystemKylinConfig();
             val url = String.format(Locale.ROOT, "http://%s/kylin/api/snapshots/view_mapping",
-                    projectConfig.getServerAddress());
+                    systemConfig.getServerAddress());
             val req = Maps.newHashMap();
             req.put("project", project);
             log.debug("checkTableNeedRefresh request: {}", req);
             val httpHeaders = new HttpHeaders();
             httpHeaders.add(HttpHeaders.CONTENT_TYPE, HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON);
+            httpHeaders.set(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, systemConfig.getBroadcastToken());
             httpHeaders.add(org.apache.http.HttpHeaders.TIMEOUT, "");
             val exchange = restTemplate.exchange(url, HttpMethod.POST,
                     new HttpEntity<>(JsonUtil.writeValueAsBytes(req), httpHeaders), String.class);

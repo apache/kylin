@@ -116,18 +116,18 @@ class SnapshotSourceTableStatsControllerTest {
 
     @Test
     void sourceTableStatsRejectsAnonymousRequest() throws Exception {
-        assertSourceTableStatsDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest()));
+        assertRequestDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest()));
     }
 
     @Test
     void sourceTableStatsRejectsRegularUserWithInvalidToken() throws Exception {
         SecurityContextHolder.getContext()
                 .setAuthentication(new TestingAuthenticationToken("user", null, Constant.IDENTITY_USER));
-        assertSourceTableStatsDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest())
+        assertRequestDenied(sourceTableStatsRequest(mockSnapshotSourceTableStatsRequest())
                 .header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, "invalid-token"));
     }
 
-    private void assertSourceTableStatsDenied(MockHttpServletRequestBuilder request) throws Exception {
+    private void assertRequestDenied(MockHttpServletRequestBuilder request) throws Exception {
         mockMvc.perform(request).andExpect(result -> {
             assertTrue(result.getResolvedException() instanceof KylinException);
             assertEquals(PERMISSION_DENIED.toErrorCode().getCodeString(),
@@ -137,13 +137,42 @@ class SnapshotSourceTableStatsControllerTest {
     }
 
     @Test
-    void getSnapshotSourceTableStats() throws Exception {
-        val request = mockSnapshotSourceTableStatsRequest();
-        when(snapshotSourceTableStatsService.saveSnapshotViewMapping(request.getProject())).thenReturn(true);
-        mockMvc.perform(MockMvcRequestBuilders.post("/api/snapshots/view_mapping")
+    void viewMappingAcceptsServiceToken() throws Exception {
+        val token = KylinConfig.getInstanceFromEnv().getBroadcastToken();
+        assertViewMappingSucceeds(viewMappingRequest(mockSnapshotSourceTableStatsRequest())
+                .header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, token));
+    }
+
+    @Test
+    void viewMappingAcceptsGlobalAdmin() throws Exception {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("admin", null, Constant.ROLE_ADMIN));
+        assertViewMappingSucceeds(viewMappingRequest(mockSnapshotSourceTableStatsRequest()));
+    }
+
+    @Test
+    void viewMappingRejectsAnonymousRequest() throws Exception {
+        assertRequestDenied(viewMappingRequest(mockSnapshotSourceTableStatsRequest()));
+    }
+
+    @Test
+    void viewMappingRejectsRegularUserWithInvalidToken() throws Exception {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new TestingAuthenticationToken("user", null, Constant.IDENTITY_USER));
+        assertRequestDenied(viewMappingRequest(mockSnapshotSourceTableStatsRequest())
+                .header(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, "invalid-token"));
+    }
+
+    private MockHttpServletRequestBuilder viewMappingRequest(SnapshotSourceTableStatsRequest request) throws Exception {
+        return MockMvcRequestBuilders.post("/api/snapshots/view_mapping")
                 .contentType(MediaType.APPLICATION_JSON).content(JsonUtil.writeValueAsString(request))
-                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk());
-        Mockito.verify(snapshotSourceTableStatsController).saveSnapshotViewMapping(Mockito.any());
+                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON));
+    }
+
+    private void assertViewMappingSucceeds(MockHttpServletRequestBuilder request) throws Exception {
+        when(snapshotSourceTableStatsService.saveSnapshotViewMapping("default")).thenReturn(true);
+        mockMvc.perform(request).andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data").value(true));
+        Mockito.verify(snapshotSourceTableStatsService).saveSnapshotViewMapping("default");
     }
 }

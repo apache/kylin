@@ -67,7 +67,9 @@ public class SnapshotSourceTableStatsController extends NBasicController {
     @ApiOperation(value = "save snapshot view - sourceTable mapping", tags = { "Apollo" })
     @PostMapping(value = "view_mapping")
     @ResponseBody
-    public EnvelopeResponse<Boolean> saveSnapshotViewMapping(@RequestBody SnapshotSourceTableStatsRequest request) {
+    public EnvelopeResponse<Boolean> saveSnapshotViewMapping(@RequestBody SnapshotSourceTableStatsRequest request,
+            HttpServletRequest servletRequest) {
+        InternalRpcSecurity.requireGlobalAdminOrServiceToken(servletRequest);
         log.debug("saveSnapshotViewMapping request : {}", request);
         val project = checkProjectName(request.getProject());
         val result = snapshotSourceTableStatsService.saveSnapshotViewMapping(project);

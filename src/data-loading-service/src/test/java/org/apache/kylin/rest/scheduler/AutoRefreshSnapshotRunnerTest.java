@@ -42,6 +42,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.hadoop.fs.Path;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinRuntimeException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.HadoopUtil;
 import org.apache.kylin.common.util.JsonUtil;
@@ -57,6 +58,7 @@ import org.awaitility.Duration;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -137,10 +139,21 @@ class AutoRefreshSnapshotRunnerTest {
             val restResult = JsonUtil.writeValueAsString(RestResponse.ok());
             val resp = new ResponseEntity<>(restResult, HttpStatus.OK);
             val runner = AutoRefreshSnapshotRunner.getInstance(project);
-            ReflectionTestUtils.setField(runner, "restTemplate", restTemplate);
+            val systemConfig = KylinConfig.readSystemKylinConfig();
+            val projectConfig = KylinConfig.createKylinConfig(systemConfig);
+            projectConfig.setProperty("kylin.server.address", "127.0.0.2:7070");
+            projectConfig.setProperty("kylin.server.broadcast-token", "project-token");
+            runner.setProjectConfig(projectConfig);
             Mockito.when(restTemplate.exchange(ArgumentMatchers.anyString(), ArgumentMatchers.any(HttpMethod.class),
                     ArgumentMatchers.any(), ArgumentMatchers.<Class<String>> any())).thenReturn(resp);
             runner.saveSnapshotViewMapping(project, restTemplate);
+
+            Mockito.verify(restTemplate).exchange(
+                    ArgumentMatchers.eq("http://" + systemConfig.getServerAddress() + "/kylin/api/snapshots/view_mapping"),
+                    ArgumentMatchers.eq(HttpMethod.POST),
+                    ArgumentMatchers.<HttpEntity<?>> argThat(entity -> systemConfig.getBroadcastToken()
+                            .equals(entity.getHeaders().getFirst(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER))),
+                    ArgumentMatchers.eq(String.class));
         } finally {
             AutoRefreshSnapshotRunner.shutdown(project);
         }

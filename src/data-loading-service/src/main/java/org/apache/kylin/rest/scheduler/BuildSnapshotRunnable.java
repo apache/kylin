@@ -37,8 +37,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.Path;
 import org.apache.http.HttpStatus;
+import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.exception.KylinRuntimeException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.HadoopUtil;
 import org.apache.kylin.common.util.JsonUtil;
@@ -75,12 +77,15 @@ public class BuildSnapshotRunnable extends AbstractSchedulerRunnable {
     public void buildSnapshot() {
         if (Boolean.TRUE.equals(needRefresh) || Boolean.TRUE.equals(checkSnapshotJobFile())) {
             try {
+                // Send the service credential only to the deployment-configured address.
+                val systemConfig = KylinConfig.readSystemKylinConfig();
                 val url = String.format(Locale.ROOT, "http://%s/kylin/api/snapshots/auto_refresh",
-                        config.getServerAddress());
+                        systemConfig.getServerAddress());
                 val req = createRequestAndCheckRunningJob();
                 log.debug("buildSnapshot request: {}", req);
                 val httpHeaders = new HttpHeaders();
                 httpHeaders.add(HttpHeaders.CONTENT_TYPE, HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON);
+                httpHeaders.set(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER, systemConfig.getBroadcastToken());
                 val exchange = restTemplate.exchange(url, HttpMethod.PUT,
                         new HttpEntity<>(JsonUtil.writeValueAsBytes(req), httpHeaders), String.class);
                 val responseBody = Optional.ofNullable(exchange.getBody()).orElse("");

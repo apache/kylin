@@ -33,6 +33,7 @@ import java.util.HashMap;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.exception.KylinRuntimeException;
+import org.apache.kylin.common.persistence.transaction.BroadcastEventReadyNotifier;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.common.util.RandomUtil;
@@ -48,6 +49,7 @@ import org.apache.kylin.metadata.cube.model.NBatchConstants;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -66,7 +68,11 @@ class BuildSnapshotRunnableTest {
     void buildSnapshot() throws JsonProcessingException {
         val thread = new BuildSnapshotRunnable();
         thread.setProject("project");
-        thread.setConfig(KylinConfig.readSystemKylinConfig());
+        val systemConfig = KylinConfig.readSystemKylinConfig();
+        val projectConfig = KylinConfig.createKylinConfig(systemConfig);
+        projectConfig.setProperty("kylin.server.address", "127.0.0.2:7070");
+        projectConfig.setProperty("kylin.server.broadcast-token", "project-token");
+        thread.setConfig(projectConfig);
         thread.setRestTemplate(restTemplate);
         thread.setNeedRefresh(true);
         thread.setTableIdentity("default.table_" + RandomUtil.randomUUIDStr().replace("-", "_"));
@@ -82,6 +88,12 @@ class BuildSnapshotRunnableTest {
                 ArgumentMatchers.any(), ArgumentMatchers.<Class<String>> any())).thenReturn(resp);
 
         thread.buildSnapshot();
+        Mockito.verify(restTemplate).exchange(
+                ArgumentMatchers.eq("http://" + systemConfig.getServerAddress() + "/kylin/api/snapshots/auto_refresh"),
+                ArgumentMatchers.eq(HttpMethod.PUT),
+                ArgumentMatchers.<HttpEntity<?>> argThat(entity -> systemConfig.getBroadcastToken()
+                        .equals(entity.getHeaders().getFirst(BroadcastEventReadyNotifier.BROADCAST_TOKEN_HEADER))),
+                ArgumentMatchers.eq(String.class));
         var snapshotJobFile = thread.readSnapshotJobFile();
         assertEquals(3, snapshotJobFile.size());
         assertEquals("false", snapshotJobFile.get("build_error"));
