@@ -22,9 +22,13 @@ import static org.apache.commons.net.util.Base64.decodeBase64;
 import static org.apache.commons.net.util.Base64.encodeBase64;
 
 import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,17 +42,22 @@ import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.ErrorCode;
 import org.apache.kylin.common.msg.MsgPicker;
 import org.apache.kylin.common.util.AddressUtil;
+import org.apache.kylin.rest.handler.KapNoOpResponseErrorHandler;
+import org.apache.kylin.rest.response.ServerInfoResponse;
 import org.apache.kylin.rest.util.AclEvaluate;
+import org.apache.kylin.rest.util.SparkUIUtil;
 import org.apache.kylin.rest.util.SparderUIUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.util.UriUtils;
 
 import lombok.val;
 import lombok.var;
@@ -60,17 +69,29 @@ public class SparderUIService extends BasicService {
     private static final String ROUTED = "routed";
     private static final String SERVER = "server";
     private static final String TRUE = "true";
+    private static final List<String> PEER_REQUEST_HEADERS = Arrays.asList(HttpHeaders.AUTHORIZATION,
+            HttpHeaders.COOKIE, HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE);
     @Autowired
     private RouteService routeService;
     @Autowired
     @Qualifier("sparderUIUtil")
     private SparderUIUtil sparderUIUtil;
-    @Autowired
-    @Qualifier("normalRestTemplate")
-    private RestTemplate restTemplate;
+    private final RestTemplate restTemplate = createPeerRestTemplate();
 
     @Autowired
     private AclEvaluate aclEvaluate;
+
+    static RestTemplate createPeerRestTemplate() {
+        RestTemplate client = new RestTemplate(new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        });
+        client.setErrorHandler(new KapNoOpResponseErrorHandler());
+        return client;
+    }
 
     private void checkAcl() {
         KylinConfig config = KylinConfig.getInstanceFromEnv();
@@ -84,10 +105,10 @@ public class SparderUIService extends BasicService {
         val server = getServer(servletRequest);
         if (StringUtils.isNotBlank(server) && !TRUE.equalsIgnoreCase(servletRequest.getHeader(ROUTED))
                 && routeService.needRoute()) {
-            AddressUtil.validateHost(server);
-            log.info("proxy sparder UI to server : [{}]", server);
+            val peer = getQueryPeer(server);
+            log.info("proxy sparder UI to server : [{}]", peer);
             val queryString = servletRequest.getQueryString();
-            proxyToServer(server, queryString, restTemplate, servletRequest, servletResponse);
+            proxyToServer(peer, queryString, servletRequest, servletResponse);
             return;
         }
         sparderUIUtil.proxy(servletRequest, servletResponse);
@@ -113,31 +134,46 @@ public class SparderUIService extends BasicService {
         }
         if (StringUtils.isNotBlank(realServer) && !TRUE.equalsIgnoreCase(servletRequest.getHeader(ROUTED))
                 && routeService.needRoute()) {
-            AddressUtil.validateHost(realServer);
-            log.info("proxy sparder UI to server : [{}] queryId : [{}] Id : [{}]", realServer, queryId, id);
-            val queryString = "id=" + id;
-            proxyToServer(realServer, queryString, restTemplate, servletRequest, servletResponse);
+            val peer = getQueryPeer(realServer);
+            log.info("proxy sparder UI to server : [{}] queryId : [{}] Id : [{}]", peer, queryId, id);
+            val queryString = "id=" + UriUtils.encodeQueryParam(String.valueOf(id), StandardCharsets.UTF_8);
+            proxyToServer(peer, queryString, servletRequest, servletResponse);
             return;
         }
         sparderUIUtil.proxy(servletRequest, servletResponse);
     }
 
-    private void proxyToServer(String server, String queryString, RestTemplate restTemplate,
-            HttpServletRequest httpServletRequest, HttpServletResponse httpServletResponse) throws IOException {
+    private String getQueryPeer(String server) {
+        AddressUtil.validateHost(server);
+        return clusterManager.getQueryServers().stream().map(ServerInfoResponse::getHost)
+                .filter(peer -> StringUtils.equalsIgnoreCase(peer, server)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Query UI server is not a registered query node"));
+    }
+
+    private void proxyToServer(String server, String queryString, HttpServletRequest httpServletRequest,
+            HttpServletResponse httpServletResponse) throws IOException {
+        URI origin = SparkUIUtil.validateProxyUrl(httpServletRequest.getScheme() + "://" + server);
+        String path = httpServletRequest.getRequestURI();
+        if (!path.startsWith("/")) {
+            throw new IllegalArgumentException("Invalid query UI request path");
+        }
+        val realQueryString = StringUtils.isBlank(queryString) ? "" : "?" + queryString;
+        URI target = URI.create(origin.toString() + path + realQueryString);
         ServletRequestAttributes attributes = new ServletRequestAttributes(httpServletRequest);
         RequestContextHolder.setRequestAttributes(attributes);
 
         HttpHeaders headers = new HttpHeaders();
-        Collections.list(httpServletRequest.getHeaderNames())
-                .forEach(k -> headers.put(k, Collections.list(httpServletRequest.getHeaders(k))));
-        headers.add(ROUTED, TRUE);
+        for (String name : PEER_REQUEST_HEADERS) {
+            List<String> values = Collections.list(httpServletRequest.getHeaders(name));
+            if (!values.isEmpty()) {
+                headers.put(name, values);
+            }
+        }
+        headers.set(ROUTED, TRUE);
         MsgPicker.setMsg(httpServletRequest.getHeader(HttpHeaders.ACCEPT_LANGUAGE));
         ErrorCode.setMsg(httpServletRequest.getHeader(HttpHeaders.ACCEPT_LANGUAGE));
-        val realQueryString = StringUtils.isBlank(queryString) ? "" : "?" + queryString;
-        val exchange = restTemplate.exchange(
-                httpServletRequest.getScheme() + "://" + server + httpServletRequest.getRequestURI() + realQueryString,
-                HttpMethod.valueOf(httpServletRequest.getMethod()), new HttpEntity<>(new byte[] {}, headers),
-                byte[].class);
+        val exchange = restTemplate.exchange(target, HttpMethod.valueOf(httpServletRequest.getMethod()),
+                new HttpEntity<>(new byte[] {}, headers), byte[].class);
         HttpHeaders responseHeaders = exchange.getHeaders();
         byte[] responseBody = Optional.ofNullable(exchange.getBody()).orElse(new byte[0]);
         int responseStatus = exchange.getStatusCodeValue();

@@ -21,10 +21,14 @@ package org.apache.kylin.rest.service;
 import static org.apache.commons.net.util.Base64.encodeBase64;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.nio.charset.Charset;
+import java.util.Arrays;
 import java.util.stream.Collectors;
 
 import javax.servlet.http.Cookie;
@@ -35,6 +39,8 @@ import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.response.RestResponse;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.metadata.streaming.ReflectionUtils;
+import org.apache.kylin.rest.cluster.ClusterManager;
+import org.apache.kylin.rest.response.ServerInfoResponse;
 import org.apache.kylin.rest.util.AclEvaluate;
 import org.apache.kylin.rest.util.SparderUIUtil;
 import org.apache.logging.log4j.Level;
@@ -54,11 +60,13 @@ import org.powermock.api.mockito.PowerMockito;
 import org.powermock.core.classloader.annotations.PowerMockIgnore;
 import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
 
 import lombok.val;
@@ -70,10 +78,14 @@ import lombok.var;
         "javax.crypto.*", "javax.net.ssl.*", "org.apache.kylin.profiler.AsyncProfiler" })
 @PrepareForTest({ HttpMethod.class, KylinConfig.class })
 public class SparderUIServiceTest {
+    private static final String UI_PATH = "/kylin/sparder/SQL/execution";
+
     @InjectMocks
     private SparderUIService sparderUIService = Mockito.spy(SparderUIService.class);
     @Mock
     private RouteService routeService = Mockito.mock(RouteService.class);
+    @Mock
+    private ClusterManager clusterManager;
     @Mock
     private RestTemplate restTemplate = Mockito.mock(RestTemplate.class);
     @Mock
@@ -92,15 +104,64 @@ public class SparderUIServiceTest {
 
         sparderUIUtil = Mockito.mock(SparderUIUtil.class);
         ReflectionUtils.setField(sparderUIService, "routeService", routeService);
+        ReflectionTestUtils.setField(sparderUIService, "clusterManager", clusterManager);
         ReflectionUtils.setField(sparderUIService, "restTemplate", restTemplate);
         ReflectionUtils.setField(sparderUIService, "sparderUIUtil", sparderUIUtil);
         ReflectionUtils.setField(sparderUIService, "aclEvaluate", aclEvaluate);
+        Mockito.when(clusterManager.getQueryServers()).thenReturn(Arrays.asList(
+                new ServerInfoResponse("127.0.0.1:7070", "all"), new ServerInfoResponse("127.0.0.1:7979", "query")));
 
         val restResult = JsonUtil.writeValueAsBytes(RestResponse.ok(true));
         val resp = new ResponseEntity<>(restResult, HttpStatus.OK);
-        Mockito.when(restTemplate.exchange(ArgumentMatchers.anyString(), ArgumentMatchers.any(HttpMethod.class),
+        Mockito.when(restTemplate.exchange(ArgumentMatchers.any(URI.class), ArgumentMatchers.any(HttpMethod.class),
                 ArgumentMatchers.any(), ArgumentMatchers.<Class<byte[]>> any())).thenReturn(resp);
 
+    }
+
+    @Test
+    public void rejectsUnregisteredPeerFromParameterAndCookie() throws Exception {
+        Mockito.when(routeService.needRoute()).thenReturn(true);
+        val req = new MockHttpServletRequest("GET", UI_PATH);
+        val res = new MockHttpServletResponse();
+        String unregisteredPeer = "query-node.example.test:7070";
+        assertThrows(IllegalArgumentException.class,
+                () -> sparderUIService.proxy("123", "321", unregisteredPeer, req, res));
+        setCookie(true, req, unregisteredPeer);
+        assertThrows(IllegalArgumentException.class, () -> sparderUIService.proxy(req, res));
+        Mockito.verifyZeroInteractions(restTemplate, sparderUIUtil);
+    }
+
+    @Test
+    public void forwardsSelectedHeadersToRegisteredPeer() throws Exception {
+        Mockito.when(routeService.needRoute()).thenReturn(true);
+        val req = new MockHttpServletRequest("GET", UI_PATH);
+        req.addHeader(HttpHeaders.AUTHORIZATION, "test-authorization");
+        req.addHeader(HttpHeaders.COOKIE, "SESSION=test-session");
+        req.addHeader(HttpHeaders.HOST, "frontend.example.test");
+        req.addHeader("X-Extra-Header", "not-for-the-peer");
+        val res = new MockHttpServletResponse();
+        sparderUIService.proxy("123", "321", "127.0.0.1:7979", req, res);
+
+        Mockito.verify(restTemplate).exchange(ArgumentMatchers.eq(URI.create("http://127.0.0.1:7979" + UI_PATH + "?id=123")),
+                ArgumentMatchers.eq(HttpMethod.GET), ArgumentMatchers.argThat(entity -> {
+                    HttpHeaders headers = entity.getHeaders();
+                    return "test-authorization".equals(headers.getFirst(HttpHeaders.AUTHORIZATION))
+                            && "SESSION=test-session".equals(headers.getFirst(HttpHeaders.COOKIE))
+                            && "true".equals(headers.getFirst("routed")) && !headers.containsKey(HttpHeaders.HOST)
+                            && !headers.containsKey("X-Extra-Header");
+                }), ArgumentMatchers.eq(byte[].class));
+        assertEquals(HttpStatus.OK.value(), res.getStatus());
+    }
+
+    @Test
+    public void peerClientDoesNotFollowRedirects() {
+        val factory = SparderUIService.createPeerRestTemplate().getRequestFactory();
+        val connection = Mockito.mock(HttpURLConnection.class);
+        ReflectionTestUtils.invokeMethod(factory, "prepareConnection", connection, "GET");
+        val calls = Mockito.inOrder(connection);
+        calls.verify(connection).setInstanceFollowRedirects(true);
+        calls.verify(connection).setInstanceFollowRedirects(false);
+        calls.verifyNoMoreInteractions();
     }
 
     @Test
@@ -165,7 +226,7 @@ public class SparderUIServiceTest {
             Mockito.when(appender.isStarted()).thenReturn(true);
             ((Logger) LogManager.getRootLogger()).addAppender(appender);
             Mockito.when(routeService.needRoute()).thenReturn(needRoute);
-            val req = new MockHttpServletRequest();
+            val req = new MockHttpServletRequest("GET", UI_PATH);
             setCookie(needCookie, req, "127.0.0.1:7070");
             req.addHeader("routed", isRouted);
             val res = new MockHttpServletResponse();
@@ -195,7 +256,7 @@ public class SparderUIServiceTest {
             Mockito.when(appender.isStarted()).thenReturn(true);
             ((Logger) LogManager.getRootLogger()).addAppender(appender);
             Mockito.when(routeService.needRoute()).thenReturn(needRoute);
-            val req = new MockHttpServletRequest();
+            val req = new MockHttpServletRequest("GET", UI_PATH);
             setCookie(needCookie, req, "127.0.0.1:7979");
             req.addHeader("routed", isRouted);
             val res = new MockHttpServletResponse();
