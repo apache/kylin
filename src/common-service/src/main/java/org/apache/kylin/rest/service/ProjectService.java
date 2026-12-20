@@ -180,6 +180,8 @@ public class ProjectService extends BasicService {
     private static final String KYLIN_QUERY_PUSHDOWN_CONVERTER_CLASS_NAMES = "kylin.query.pushdown.converter-class-names";
     private static final String KYLIN_QUERY_PUSHDOWN_JDBC_URL = "kylin.query.pushdown.jdbc.url";
     private static final String KYLIN_QUERY_PUSHDOWN_JDBC_DRIVER = "kylin.query.pushdown.jdbc.driver";
+    private static final Set<String> SENSITIVE_PROJECT_OVERRIDES = Sets.newHashSet(KYLIN_SOURCE_JDBC_PASS_KEY,
+            "kylin.query.pushdown.jdbc.password");
     private static final String DEFAULT_VAL = "default";
     private static final Pattern INVALID_FILENAME_CHARS = Pattern
             .compile("[\\\\/:*?\"'<>|\\u0000-\\u001F\\s]|^[.]+$|[.]$");
@@ -313,7 +315,6 @@ public class ProjectService extends BasicService {
         UserDetails finalUser = user;
         return getProjectsWithFilter(filter).parallelStream().map(projectInstance -> {
             String userPermission;
-            clearJdbcPassInOverrideKylinProps(projectInstance.getOverrideKylinProps());
 
             if (isGlobalAdmin.get()) {
                 userPermission = AclPermissionEnum.ADMINISTRATION.name();
@@ -321,7 +322,9 @@ public class ProjectService extends BasicService {
                 userPermission = AclPermissionEnum.convertToAclPermission(
                         accessService.getUserNormalPermission(projectInstance.getName(), finalUser).getFirst());
             }
-            return new UserProjectPermissionResponse(projectInstance, userPermission);
+            ProjectInstance responseProject = JsonUtil.deepCopyQuietly(projectInstance, ProjectInstance.class);
+            responseProject.setOverrideKylinProps(redactProjectOverrides(projectInstance.getOverrideKylinProps()));
+            return new UserProjectPermissionResponse(responseProject, userPermission);
         }).collect(Collectors.toList());
     }
 
@@ -453,6 +456,9 @@ public class ProjectService extends BasicService {
             throw new KylinException(PROJECT_NOT_EXIST, project);
         }
         Map<String, String> normalizedOverrides = KylinConfig.trimKVFromMap(overrideKylinProps);
+        // A mask returned by a project view represents an unchanged credential.
+        normalizedOverrides.entrySet().removeIf(
+                entry -> SENSITIVE_PROJECT_OVERRIDES.contains(entry.getKey()) && HIDDEN_VALUE.equals(entry.getValue()));
         if (normalizedOverrides.containsKey(KYLIN_JOB_MAX_CONCURRENT_JOBS)) {
             val maxConcurrentJobs = Ints.tryParse(normalizedOverrides.get(KYLIN_JOB_MAX_CONCURRENT_JOBS));
             if (Objects.isNull(maxConcurrentJobs) || maxConcurrentJobs < 0)
@@ -533,8 +539,10 @@ public class ProjectService extends BasicService {
         }
     }
 
-    private void clearJdbcPassInOverrideKylinProps(Map<String, String> overrideKylinProps) {
-        overrideKylinProps.computeIfPresent(KYLIN_SOURCE_JDBC_PASS_KEY, (k, v) -> HIDDEN_VALUE);
+    private LinkedHashMap<String, String> redactProjectOverrides(Map<String, String> overrides) {
+        LinkedHashMap<String, String> redacted = new LinkedHashMap<>(overrides);
+        SENSITIVE_PROJECT_OVERRIDES.forEach(key -> redacted.computeIfPresent(key, (k, v) -> HIDDEN_VALUE));
+        return redacted;
     }
 
     @Transaction(project = 0)
@@ -613,7 +621,7 @@ public class ProjectService extends BasicService {
             username = config.getJdbcUser();
         }
         String password = jdbcSourceInfoRequest.getJdbcSourcePass();
-        if (password == null) {
+        if (password == null || HIDDEN_VALUE.equals(StringUtils.trim(password))) {
             password = config.getJdbcPass();
         }
         Preconditions.checkNotNull(driver, "driver can not be null");
@@ -724,7 +732,7 @@ public class ProjectService extends BasicService {
         response.setJdbcSourceEnable(config.getJdbcEnable());
         response.setJdbcSourceDriver(config.getJdbcDriver());
 
-        response.setOverrideKylinProps(projectInstance.getOverrideKylinProps());
+        response.setOverrideKylinProps(redactProjectOverrides(projectInstance.getOverrideKylinProps()));
 
         Pair<String, String> infos = KylinVersion.getGitCommitInfo();
         response.setGitCommit(infos.getFirst());

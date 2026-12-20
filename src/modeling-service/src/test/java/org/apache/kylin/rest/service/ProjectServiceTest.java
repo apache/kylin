@@ -44,7 +44,9 @@ import org.apache.kylin.common.persistence.transaction.UnitOfWork;
 import org.apache.kylin.common.util.EncryptUtil;
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.common.util.NLocalFileMetadataTestCase;
+import org.apache.kylin.common.util.Pair;
 import org.apache.kylin.common.util.TimeUtil;
+import org.apache.kylin.constants.AclConstants;
 import org.apache.kylin.guava30.shaded.common.collect.Lists;
 import org.apache.kylin.guava30.shaded.common.collect.Maps;
 import org.apache.kylin.guava30.shaded.common.collect.Sets;
@@ -114,6 +116,7 @@ import lombok.extern.slf4j.Slf4j;
 public class ProjectServiceTest extends NLocalFileMetadataTestCase {
     private static final String PROJECT = "default";
     private static final String PROJECT_JDBC = "jdbc";
+    private static final String PUSHDOWN_JDBC_PASSWORD = "kylin.query.pushdown.jdbc.password";
     private static final String MODEL_ID = "89af4ee2-2cdb-4b07-b39e-4c29856309aa";
 
     @InjectMocks
@@ -369,6 +372,61 @@ public class ProjectServiceTest extends NLocalFileMetadataTestCase {
         Assert.assertFalse(response.getRetentionRange().isRetentionRangeEnabled());
         Assert.assertFalse(response.isExposeComputedColumn());
         Assert.assertFalse(response.isTableExclusionEnabled());
+    }
+
+    @Test
+    public void testProjectResponsesRedactJdbcCredentials() throws IOException {
+        Map<String, String> originalOverrides = createJdbcCredentialOverrides();
+        ProjectInstance storedProject = projectManager.getProject(PROJECT);
+        UserDetails user = Mockito.mock(UserDetails.class);
+        Mockito.doReturn(user).when(userService).loadUserByUsername(Mockito.anyString());
+        Mockito.doReturn(true, false).when(userService).isGlobalAdmin(user);
+        Mockito.doReturn(true).when(aclEvaluate).hasProjectReadPermission(Mockito.any(ProjectInstance.class));
+        Mockito.doReturn(Pair.newPair(AclConstants.READ, null)).when(accessService).getUserNormalPermission(PROJECT,
+                user);
+
+        for (AclPermissionEnum permission : Arrays.asList(AclPermissionEnum.ADMINISTRATION, AclPermissionEnum.READ)) {
+            val configResponse = projectService.getProjectConfig(PROJECT);
+            val listing = projectService.getProjectsFilterByExactMatchAndPermissionWrapperUserPermission(PROJECT,
+                    true, AclPermissionEnum.READ);
+            Assert.assertEquals(1, listing.size());
+            Assert.assertEquals(permission.name(), listing.get(0).getPermission());
+            Assert.assertEquals(HIDDEN_VALUE, configResponse.getJdbcSourcePass());
+            for (Object response : Arrays.asList(configResponse, listing.get(0))) {
+                val overrides = JsonUtil.valueToTree(response).path("override_kylin_properties");
+                Assert.assertEquals(HIDDEN_VALUE, overrides.path(KYLIN_SOURCE_JDBC_PASS_KEY).asText());
+                Assert.assertEquals(HIDDEN_VALUE, overrides.path(PUSHDOWN_JDBC_PASSWORD).asText());
+                Assert.assertEquals("10", overrides.path("kylin.job.max-concurrent-jobs").asText());
+            }
+        }
+        Assert.assertEquals(originalOverrides, storedProject.getOverrideKylinProps());
+        Assert.assertEquals(originalOverrides, projectManager.getProject(PROJECT).getOverrideKylinProps());
+    }
+
+    @Test
+    public void testUpdateProjectConfigPreservesMaskedJdbcCredentials() {
+        Map<String, String> originalOverrides = createJdbcCredentialOverrides();
+        Map<String, String> overrides = Maps.newHashMap();
+        overrides.put(KYLIN_SOURCE_JDBC_PASS_KEY, HIDDEN_VALUE);
+        overrides.put(PUSHDOWN_JDBC_PASSWORD, HIDDEN_VALUE);
+        overrides.put("kylin.job.max-concurrent-jobs", "12");
+
+        projectService.updateProjectConfig(PROJECT, overrides);
+
+        Map<String, String> updatedOverrides = projectManager.getProject(PROJECT).getOverrideKylinProps();
+        Assert.assertEquals(originalOverrides.get(KYLIN_SOURCE_JDBC_PASS_KEY),
+                updatedOverrides.get(KYLIN_SOURCE_JDBC_PASS_KEY));
+        Assert.assertEquals(originalOverrides.get(PUSHDOWN_JDBC_PASSWORD), updatedOverrides.get(PUSHDOWN_JDBC_PASSWORD));
+        Assert.assertEquals("12", updatedOverrides.get("kylin.job.max-concurrent-jobs"));
+    }
+
+    private Map<String, String> createJdbcCredentialOverrides() {
+        Map<String, String> overrides = Maps.newLinkedHashMap();
+        overrides.put(KYLIN_SOURCE_JDBC_PASS_KEY, "test-source-password");
+        overrides.put(PUSHDOWN_JDBC_PASSWORD, "test-pushdown-password");
+        overrides.put("kylin.job.max-concurrent-jobs", "10");
+        projectService.updateProjectConfig(PROJECT, overrides);
+        return Maps.newLinkedHashMap(projectManager.getProject(PROJECT).getOverrideKylinProps());
     }
 
     @Test
@@ -1197,6 +1255,10 @@ public class ProjectServiceTest extends NLocalFileMetadataTestCase {
         ProjectInstance project = NProjectManager.getInstance(getTestConfig()).getProject(PROJECT_JDBC);
         Assert.assertEquals("ENC('YeqVr9MakSFbgxEec9sBwg==')",
                 project.getOverrideKylinProps().get(KYLIN_SOURCE_JDBC_PASS_KEY));
+        jdbcSourceInfoRequest.setJdbcSourcePass(HIDDEN_VALUE);
+        projectService.updateJdbcInfo(PROJECT_JDBC, jdbcSourceInfoRequest);
+        Assert.assertEquals(project.getOverrideKylinProps().get(KYLIN_SOURCE_JDBC_PASS_KEY), projectManager
+                .getProject(PROJECT_JDBC).getOverrideKylinProps().get(KYLIN_SOURCE_JDBC_PASS_KEY));
         jdbcSourceInfoRequest = new JdbcSourceInfoRequest();
         jdbcSourceInfoRequest.setJdbcSourceEnable(true);
         jdbcSourceInfoRequest.setJdbcSourceName("h2");
