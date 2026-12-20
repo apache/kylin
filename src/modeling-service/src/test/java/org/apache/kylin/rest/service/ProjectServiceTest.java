@@ -591,6 +591,33 @@ public class ProjectServiceTest extends NLocalFileMetadataTestCase {
     }
 
     @Test
+    public void testUpdateProjectConfigAllowsOnlyKafkaTuning() {
+        String offsets = "kylin.streaming.kafka-conf.startingOffsets";
+        String rate = "kylin.streaming.kafka-conf.maxOffsetsPerTrigger";
+        String client = "kylin.streaming.kafka-conf.kafka.client.id";
+        Map<String, String> overrides = Maps.newHashMap();
+        overrides.put(offsets, "earliest");
+        overrides.put(rate, "200");
+        overrides.put(" " + client + " ", "project-client");
+
+        Assert.assertThrows(KylinException.class, () -> projectService.updateProjectConfig(PROJECT, overrides));
+        Map<String, String> saved = projectManager.getProject(PROJECT).getOverrideKylinProps();
+        Assert.assertFalse(saved.containsKey(client));
+        Assert.assertFalse(saved.containsKey(rate));
+
+        ProjectInstance newProject = new ProjectInstance();
+        newProject.setOverrideKylinProps(KylinConfig.trimKVFromMap(overrides));
+        Assert.assertThrows(KylinException.class, () -> projectService.createProject("kafka_tuning", newProject));
+        Assert.assertNull(projectManager.getProject("kafka_tuning"));
+
+        overrides.remove(" " + client + " ");
+        projectService.updateProjectConfig(PROJECT, overrides);
+        saved = projectManager.getProject(PROJECT).getOverrideKylinProps();
+        Assert.assertEquals("earliest", saved.get(offsets));
+        Assert.assertEquals("200", saved.get(rate));
+    }
+
+    @Test
     public void testUpdateProjectConfigAcceptsSafePushdownJdbcConfig() {
         Map<String, String> overrides = Maps.newHashMap();
         overrides.put("kylin.query.pushdown.runner-class-name",

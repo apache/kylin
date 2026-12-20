@@ -22,12 +22,16 @@ import static org.apache.kylin.common.exception.code.ErrorCodeServer.READ_KAFKA_
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.kylin.common.KapConfig;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.util.HadoopUtil;
+import org.apache.kylin.metadata.project.NProjectManager;
+import org.apache.kylin.streaming.constants.StreamingConstants;
 import org.apache.kylin.streaming.manager.StreamingJobManager;
 import org.apache.kylin.streaming.util.StreamingTestCase;
 import org.junit.After;
@@ -85,6 +89,43 @@ public class StreamingJobUtilsTest extends StreamingTestCase {
         Assert.assertFalse(kylinConfig.getStreamingSparkConfigOverride().isEmpty());
         Assert.assertFalse(kylinConfig.getStreamingKafkaConfigOverride().isEmpty());
         Assert.assertEquals("30m", kylinConfig.getStreamingTableRefreshInterval());
+    }
+
+    @Test
+    public void testKafkaClientSettingsComeFromDeployment() {
+        val config = getTestConfig();
+        String prefix = StreamingConstants.STREAMING_KAFKA_CONFIG_PREFIX;
+        String offsets = StreamingConstants.STREAMING_KAFKA_STARTING_OFFSETS;
+        String rate = StreamingConstants.STREAMING_MAX_OFFSETS_PER_TRIGGER;
+        String client = prefix + "kafka.client.id";
+        String protocol = prefix + "kafka.security.protocol";
+        config.setProperty(client, "deployment-client");
+        config.setProperty(protocol, "SASL_SSL");
+        val manager = NProjectManager.getInstance(config);
+        manager.updateProject(PROJECT, project -> {
+            val overrides = project.getOverrideKylinProps();
+            overrides.put(client, "saved-project-client");
+            overrides.put(offsets, "earliest");
+            overrides.put(rate, "200");
+        });
+
+        Map<String, String> projectOptions = manager.getProject(PROJECT).getConfig().getStreamingKafkaConfigOverride();
+        Assert.assertEquals("deployment-client", projectOptions.get("kafka.client.id"));
+        Assert.assertEquals("200", projectOptions.get("maxOffsetsPerTrigger"));
+
+        Map<String, String> params = new HashMap<>();
+        params.put(client, "saved-job-client");
+        params.put(prefix + "kafka.request.timeout.ms", "1000");
+        params.put(rate, "300");
+        for (String modelId : new String[] { "", DATAFLOW_ID }) {
+            val effective = StreamingJobUtils.getStreamingKylinConfig(config, params, modelId, PROJECT);
+            val options = effective.getStreamingKafkaConfigOverride();
+            Assert.assertEquals("deployment-client", options.get("kafka.client.id"));
+            Assert.assertEquals("SASL_SSL", options.get("kafka.security.protocol"));
+            Assert.assertFalse(options.containsKey("kafka.request.timeout.ms"));
+            Assert.assertEquals("earliest", options.get("startingOffsets"));
+            Assert.assertEquals("300", options.get("maxOffsetsPerTrigger"));
+        }
     }
 
     @Test

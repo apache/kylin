@@ -19,6 +19,7 @@
 package org.apache.kylin.streaming.constants;
 
 import org.apache.kylin.common.KylinConfig;
+import org.apache.kylin.common.StreamingKafkaConfig;
 import org.apache.kylin.common.persistence.metadata.FileSystemMetadataStore;
 
 import lombok.experimental.UtilityClass;
@@ -82,11 +83,11 @@ public class StreamingConstants {
             .getStreamingJobWatermark();
 
     // kafka conf
-    public static final String STREAMING_KAFKA_CONFIG_PREFIX = "kylin.streaming.kafka-conf.";
-    public static final String STREAMING_MAX_OFFSETS_PER_TRIGGER = "kylin.streaming.kafka-conf.maxOffsetsPerTrigger";
+    public static final String STREAMING_KAFKA_CONFIG_PREFIX = StreamingKafkaConfig.PREFIX;
+    public static final String STREAMING_MAX_OFFSETS_PER_TRIGGER = StreamingKafkaConfig.MAX_OFFSETS_PER_TRIGGER;
     public static final String STREAMING_MAX_OFFSETS_PER_TRIGGER_DEFAULT = KylinConfig.getInstanceFromEnv()
             .getKafkaMaxOffsetsPerTrigger();
-    public static final String STREAMING_KAFKA_STARTING_OFFSETS = "kylin.streaming.kafka-conf.startingOffsets";
+    public static final String STREAMING_KAFKA_STARTING_OFFSETS = StreamingKafkaConfig.STARTING_OFFSETS;
 
     // merge job
     public static final String STREAMING_SEGMENT_MAX_SIZE = "kylin.streaming.segment-max-size";

@@ -75,6 +75,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.kylin.common.KapConfig;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.KylinConfigBase;
+import org.apache.kylin.common.StreamingKafkaConfig;
 import org.apache.kylin.common.KylinVersion;
 import org.apache.kylin.common.event.ProjectCleanOldQueryResultEvent;
 import org.apache.kylin.common.exception.KylinException;
@@ -216,6 +217,7 @@ public class ProjectService extends BasicService {
         if (overrideProps == null) {
             overrideProps = Maps.newLinkedHashMap();
         }
+        StreamingKafkaConfig.validateScopedOverrides(overrideProps.keySet());
 
         overrideProps.put("kylin.metadata.semi-automatic-mode", String.valueOf(getConfig().isSemiAutoMode()));
         overrideProps.put(ProjectInstance.EXPOSE_COMPUTED_COLUMN_CONF, KylinConfigBase.TRUE);
@@ -456,6 +458,7 @@ public class ProjectService extends BasicService {
             throw new KylinException(PROJECT_NOT_EXIST, project);
         }
         Map<String, String> normalizedOverrides = KylinConfig.trimKVFromMap(overrideKylinProps);
+        StreamingKafkaConfig.validateScopedOverrides(normalizedOverrides.keySet());
         // A mask returned by a project view represents an unchanged credential.
         normalizedOverrides.entrySet().removeIf(
                 entry -> SENSITIVE_PROJECT_OVERRIDES.contains(entry.getKey()) && HIDDEN_VALUE.equals(entry.getValue()));

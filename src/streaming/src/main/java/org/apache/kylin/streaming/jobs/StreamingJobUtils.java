@@ -40,6 +40,7 @@ import org.apache.kafka.common.security.JaasContext;
 import org.apache.kylin.common.KapConfig;
 import org.apache.kylin.common.KylinConfig;
 import org.apache.kylin.common.KylinConfigExt;
+import org.apache.kylin.common.StreamingKafkaConfig;
 import org.apache.kylin.common.exception.KylinException;
 import org.apache.kylin.common.util.HadoopUtil;
 import org.apache.kylin.guava30.shaded.common.collect.Maps;
@@ -73,14 +74,15 @@ public class StreamingJobUtils {
 
         if (MapUtils.isNotEmpty(kylinConfigExt.getExtendedOverrides())) {
             streamingJobOverrides.putAll(kylinConfigExt.getExtendedOverrides());
+            streamingJobOverrides.keySet().removeIf(StreamingKafkaConfig::isDeploymentOnly);
         }
 
         //load kylin.streaming.spark-conf.*
         jobParams.entrySet().stream().filter(entry -> entry.getKey().startsWith(STREAMING_CONFIG_PREFIX))
                 .forEach(entry -> streamingJobOverrides.put(entry.getKey(), entry.getValue()));
 
-        //load kylin.streaming.kafka-conf.*
-        jobParams.entrySet().stream().filter(entry -> entry.getKey().startsWith(STREAMING_KAFKA_CONFIG_PREFIX))
+        //load Kafka streaming tuning options
+        jobParams.entrySet().stream().filter(entry -> StreamingKafkaConfig.isTuningKey(entry.getKey()))
                 .forEach(entry -> streamingJobOverrides.put(entry.getKey(), entry.getValue()));
 
         //load dimension table refresh conf
@@ -88,8 +90,9 @@ public class StreamingJobUtils {
                 .forEach(entry -> streamingJobOverrides.put(entry.getKey(), entry.getValue()));
 
         //load spark.*
-        jobParams.entrySet().stream().filter(entry -> !entry.getKey().startsWith(STREAMING_CONFIG_PREFIX)).forEach(
-                entry -> streamingJobOverrides.put(STREAMING_CONFIG_PREFIX + entry.getKey(), entry.getValue()));
+        jobParams.entrySet().stream().filter(entry -> !entry.getKey().startsWith(STREAMING_CONFIG_PREFIX)
+                && !entry.getKey().startsWith(STREAMING_KAFKA_CONFIG_PREFIX)).forEach(
+                        entry -> streamingJobOverrides.put(STREAMING_CONFIG_PREFIX + entry.getKey(), entry.getValue()));
 
         return KylinConfigExt.createInstance(kylinConfigExt, streamingJobOverrides);
     }

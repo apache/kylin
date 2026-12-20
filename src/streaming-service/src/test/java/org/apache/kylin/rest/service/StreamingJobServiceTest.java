@@ -36,6 +36,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.fs.FileSystem;
@@ -494,6 +495,20 @@ public class StreamingJobServiceTest extends CSVSourceTestCase {
     }
 
     @Test
+    public void testUpdateStreamingJobParamsRejectsKafkaClientSettings() {
+        String jobId = StreamingUtils.getJobId(MODEL_ID, JobTypeEnum.STREAMING_BUILD.name());
+        val manager = StreamingJobManager.getInstance(getTestConfig(), PROJECT);
+        Map<String, String> original = new HashMap<>(manager.getStreamingJobByUuid(jobId).getParams());
+        Map<String, String> params = new HashMap<>();
+        params.put(StreamingConstants.STREAMING_MAX_OFFSETS_PER_TRIGGER, "300");
+        params.put(StreamingConstants.STREAMING_KAFKA_CONFIG_PREFIX + "kafka.client.id", "job-client");
+
+        Assert.assertThrows(KylinException.class,
+                () -> streamingJobService.updateStreamingJobParams(PROJECT, jobId, params));
+        Assert.assertEquals(original, manager.getStreamingJobByUuid(jobId).getParams());
+    }
+
+    @Test
     public void testUpdateStreamingJobParams() throws Exception {
         val buildParam = new HashMap<String, String>();
         val mergeParam = new HashMap<String, String>();
@@ -506,6 +521,8 @@ public class StreamingJobServiceTest extends CSVSourceTestCase {
         buildParam.put("spark.executor.instances", "5");
         buildParam.put("kylin.streaming.job-retry-enabled", "true");
         buildParam.put("spark.sql.shuffle.partitions", "10");
+        buildParam.put(StreamingConstants.STREAMING_MAX_OFFSETS_PER_TRIGGER, "300");
+        buildParam.put(StreamingConstants.STREAMING_KAFKA_STARTING_OFFSETS, "earliest");
         streamingJobService.updateStreamingJobParams(PROJECT,
                 StreamingUtils.getJobId(MODEL_ID, JobTypeEnum.STREAMING_BUILD.name()), buildParam);
 

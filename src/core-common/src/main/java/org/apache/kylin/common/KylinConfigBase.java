@@ -1458,7 +1458,7 @@ public abstract class KylinConfigBase implements Serializable {
     // ============================================================================
 
     public String getKafkaMaxOffsetsPerTrigger() {
-        return getOptional("kylin.streaming.kafka-conf.maxOffsetsPerTrigger", "0");
+        return getOptional(StreamingKafkaConfig.MAX_OFFSETS_PER_TRIGGER, "0");
     }
 
     // ============================================================================
@@ -1858,7 +1858,7 @@ public abstract class KylinConfigBase implements Serializable {
     }
 
     public Map<String, String> getStreamingKafkaConfigOverride() {
-        return getPropertiesByPrefix("kylin.streaming.kafka-conf.");
+        return getPropertiesByPrefix(StreamingKafkaConfig.PREFIX);
     }
 
     public String getStreamingTableRefreshInterval() {

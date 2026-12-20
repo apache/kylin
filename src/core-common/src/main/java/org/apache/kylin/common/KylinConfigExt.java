@@ -97,6 +97,19 @@ public class KylinConfigExt extends KylinConfig {
     }
 
     @Override
+    public Map<String, String> getStreamingKafkaConfigOverride() {
+        // Resolve deployment client settings without project or job substitutions.
+        Map<String, String> result = base.getStreamingKafkaConfigOverride();
+        overrides.forEach((key, value) -> {
+            if (StreamingKafkaConfig.isTuningKey(key) && value != null
+                    && SystemPropertiesCache.getProperty(key) == null) {
+                result.put(key.substring(StreamingKafkaConfig.PREFIX.length()), getSubstitutor().replace(value));
+            }
+        });
+        return result;
+    }
+
+    @Override
     public KylinConfig base() {
         return this.base;
     }
