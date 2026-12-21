@@ -26,9 +26,13 @@ import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.common.util.NLocalFileMetadataTestCase;
 import org.apache.kylin.rest.constant.Constant;
 import org.apache.kylin.rest.request.FavoriteRuleUpdateRequest;
+import org.apache.kylin.rest.request.RecCountUpdateRequest;
+import org.apache.kylin.rest.service.OptRecService;
 import org.apache.kylin.rest.service.ProjectSmartService;
+import org.apache.kylin.rest.service.RawRecService;
 import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -38,6 +42,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -57,7 +62,16 @@ public class ProjectRecControllerTest extends NLocalFileMetadataTestCase {
     private ProjectSmartService projectSmartService;
 
     @Mock
-    private final AclEvaluate aclEvaluate = Mockito.spy(AclEvaluate.class);
+    private AclEvaluate aclEvaluate;
+
+    @Mock
+    private OptRecService optRecService;
+
+    @Mock
+    private RawRecService rawRecService;
+
+    @InjectMocks
+    private RecommendationController recommendationController = new RecommendationController();
 
     @InjectMocks
     private ProjectRecController projectRecController = Mockito.spy(new ProjectRecController());
@@ -78,6 +92,39 @@ public class ProjectRecControllerTest extends NLocalFileMetadataTestCase {
     @After
     public void tearDown() {
         cleanupTestMetadata();
+    }
+
+    @Test
+    public void testAccelerationStatusAndTagRequireProjectReadPermission() {
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate).checkProjectReadPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class, () -> projectRecController.isAccelerating("Default"));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> projectRecController.cleanAsyncAccelerateTag("Default", "user"));
+        Mockito.verify(aclEvaluate, Mockito.times(2)).checkProjectReadPermission("default");
+        Mockito.verifyNoMoreInteractions(aclEvaluate);
+    }
+
+    @Test
+    public void testClearingAnotherUsersTagRequiresProjectAdminPermission() {
+        Mockito.when(aclEvaluate.getCurrentUserName()).thenReturn("user");
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate).checkProjectAdminPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> projectRecController.cleanAsyncAccelerateTag("Default", "other"));
+    }
+
+    @Test
+    public void testRecommendationMaintenanceRequiresProjectOperationPermission() {
+        RecCountUpdateRequest request = new RecCountUpdateRequest();
+        request.setProject("Default");
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate)
+                .checkProjectOperationPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> recommendationController.refreshRecommendationCount(request));
+        Assert.assertThrows(AccessDeniedException.class, () -> recommendationController.accelerate("Default"));
+        Mockito.verifyNoInteractions(optRecService, projectSmartService, rawRecService);
     }
 
     @Test

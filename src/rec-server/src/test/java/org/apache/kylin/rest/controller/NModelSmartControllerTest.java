@@ -38,6 +38,7 @@ import org.apache.kylin.rest.request.FavoriteRequest;
 import org.apache.kylin.rest.request.SqlAccelerateRequest;
 import org.apache.kylin.rest.request.WhiteListIndexRequest;
 import org.apache.kylin.rest.service.ModelSmartService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -47,6 +48,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -64,6 +66,8 @@ public class NModelSmartControllerTest extends NLocalFileMetadataTestCase {
     private MockMvc mockMvc;
     @Mock
     private ModelSmartService modelSmartService;
+    @Mock
+    private AclEvaluate aclEvaluate;
     @InjectMocks
     private ModelRecController modelRecController = Mockito.spy(new ModelRecController());
     private final Authentication authentication = new TestingAuthenticationToken("ADMIN", "ADMIN", Constant.ROLE_ADMIN);
@@ -152,6 +156,7 @@ public class NModelSmartControllerTest extends NLocalFileMetadataTestCase {
                 .contentType(MediaType.APPLICATION_JSON).accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(modelRecController).getWhiteList(Mockito.any(), Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectReadPermission(project);
     }
 
     @Test
@@ -165,6 +170,7 @@ public class NModelSmartControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(modelRecController).addWhiteList(Mockito.any(), Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectWritePermission(project);
     }
 
     @Test
@@ -178,6 +184,7 @@ public class NModelSmartControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(modelRecController).deleteWhiteList(Mockito.any(), Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectWritePermission(project);
     }
 
     @Test
@@ -190,6 +197,41 @@ public class NModelSmartControllerTest extends NLocalFileMetadataTestCase {
                 .contentType(MediaType.APPLICATION_JSON).accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(modelRecController).getAutoIndexPlanRules(Mockito.any(), Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectReadPermission(project);
+    }
+
+    @Test
+    public void testApiGetIndexPlannerRule() throws Exception {
+        String modelId = "8c08822f-296a-b097-c910-e38d8934b6f9";
+        Mockito.when(modelSmartService.getIndexPlannerRule(modelId, "default")).thenReturn(Collections.emptyMap());
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/models/{model}/index_planner_rule", modelId)
+                .param("project", "Default").accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        Mockito.verify(aclEvaluate).checkProjectReadPermission("default");
+        Mockito.verify(modelSmartService).getIndexPlannerRule(modelId, "default");
+    }
+
+    @Test
+    public void testPlannerReadsRequireProjectReadPermission() {
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate).checkProjectReadPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class, () -> modelRecController.getWhiteList("model", "Default"));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> modelRecController.getAutoIndexPlanRules("model", "Default"));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> modelRecController.getIndexPlannerRules("model", "Default"));
+        Mockito.verifyNoInteractions(modelSmartService);
+    }
+
+    @Test
+    public void testWhitelistChangesRequireProjectWritePermission() {
+        WhiteListIndexRequest request = new WhiteListIndexRequest();
+        request.setProject("Default");
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate).checkProjectWritePermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class, () -> modelRecController.addWhiteList("model", request));
+        Assert.assertThrows(AccessDeniedException.class, () -> modelRecController.deleteWhiteList("model", request));
+        Mockito.verifyNoInteractions(modelSmartService);
     }
 
     @Test

@@ -55,6 +55,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -124,6 +125,17 @@ public class OpenSmartModelControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(openSmartModelController).couldAnsweredByExistedModel(Mockito.any());
+        Mockito.verify(aclEvaluate).checkProjectWritePermission("default");
+    }
+
+    @Test
+    public void testModelValidationRequiresProjectWritePermission() {
+        FavoriteRequest request = new FavoriteRequest("Default", Collections.singletonList("select 1"));
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate).checkProjectWritePermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openSmartModelController.couldAnsweredByExistedModel(request));
+        Mockito.verifyNoInteractions(modelSmartService);
     }
 
     @Test

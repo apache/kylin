@@ -39,6 +39,7 @@ import org.apache.kylin.rest.response.OpenSuggestionResponse;
 import org.apache.kylin.rest.service.ModelRecService;
 import org.apache.kylin.rest.service.ModelService;
 import org.apache.kylin.rest.service.OptRecApproveService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +55,6 @@ import io.swagger.annotations.ApiOperation;
 @Controller
 @RequestMapping(value = "/api/models", produces = { HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON })
 public class OpenModelRecController extends NBasicController {
-
     private static final Logger logger = LoggerFactory.getLogger(OpenModelRecController.class);
 
     @Autowired
@@ -65,6 +65,9 @@ public class OpenModelRecController extends NBasicController {
 
     @Autowired
     private ModelService modelService;
+
+    @Autowired
+    private AclEvaluate aclEvaluate;
 
     @Override
     protected Logger getLogger() {
@@ -79,6 +82,7 @@ public class OpenModelRecController extends NBasicController {
             @RequestBody OpenBatchApproveRecItemsRequest request) {
         checkRequiredArg("filter_by_models", request.isFilterByModes());
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectOperationDesignPermission(projectName);
         checkProjectNotSemiAuto(projectName);
         boolean filterByModels = request.isFilterByModes();
         if (request.getRecActionType() == null || StringUtils.isEmpty(request.getRecActionType().trim())) {

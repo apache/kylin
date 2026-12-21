@@ -85,6 +85,7 @@ public class OpenModelSmartController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<List<String>> couldAnsweredByExistedModel(@RequestBody FavoriteRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         checkSqlIsNotNull(request.getSqls());
         request.setProject(projectName);
         AbstractContext proposeContext = modelSmartService.probeRecommendation(request.getProject(), request.getSqls());

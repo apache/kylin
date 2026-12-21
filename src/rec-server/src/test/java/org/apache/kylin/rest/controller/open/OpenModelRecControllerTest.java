@@ -35,6 +35,7 @@ import org.apache.kylin.rec.ModelCreateContext;
 import org.apache.kylin.rec.ModelReuseContext;
 import org.apache.kylin.rest.constant.Constant;
 import org.apache.kylin.rest.request.FavoriteRequest;
+import org.apache.kylin.rest.request.OpenBatchApproveRecItemsRequest;
 import org.apache.kylin.rest.request.OpenSqlAccelerateRequest;
 import org.apache.kylin.rest.response.SuggestionResponse;
 import org.apache.kylin.rest.service.ModelRecService;
@@ -43,6 +44,7 @@ import org.apache.kylin.rest.service.ModelSmartService;
 import org.apache.kylin.rest.service.RawRecService;
 import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.InjectMocks;
@@ -50,6 +52,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -107,6 +110,20 @@ public class OpenModelRecControllerTest extends NLocalFileMetadataTestCase {
     @After
     public void tearDown() {
         cleanupTestMetadata();
+    }
+
+    @Test
+    public void testBatchApprovalChecksPermissionBeforeModelLookup() {
+        OpenBatchApproveRecItemsRequest request = new OpenBatchApproveRecItemsRequest();
+        request.setProject("Default");
+        request.setFilterByModes(true);
+        request.setModelNames(Lists.newArrayList("model"));
+        Mockito.doThrow(new AccessDeniedException("Denied")).when(aclEvaluate)
+                .checkProjectOperationDesignPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelRecController.batchApproveRecommendations(request));
+        Mockito.verifyNoInteractions(modelService);
     }
 
     @Test

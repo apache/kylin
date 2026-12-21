@@ -35,6 +35,7 @@ import org.apache.kylin.rest.service.ModelSmartService;
 import org.apache.kylin.rest.service.OptRecService;
 import org.apache.kylin.rest.service.ProjectSmartService;
 import org.apache.kylin.rest.service.RawRecService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,6 +75,9 @@ public class RecommendationController extends NBasicController {
 
     @Autowired
     private ModelSmartService modelSmartService;
+
+    @Autowired
+    private AclEvaluate aclEvaluate;
 
     @Override
     protected Logger getLogger() {
@@ -177,10 +181,10 @@ public class RecommendationController extends NBasicController {
     @ResponseBody
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<String> refreshRecommendationCount(@RequestBody RecCountUpdateRequest request) {
-        String project = request.getProject();
+        String project = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectOperationPermission(project);
         String modelId = request.getModelId();
         String action = request.getAction();
-        checkProjectName(project);
         checkProjectNotSemiAuto(project);
         checkRequiredArg(MODEL_ID, modelId);
         checkRequiredArg(REC_COUNT_ACTION, action);
@@ -193,10 +197,11 @@ public class RecommendationController extends NBasicController {
     @ResponseBody
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<String> accelerate(@RequestParam("project") String project) {
-        checkProjectName(project);
-        checkProjectNotSemiAuto(project);
-        projectService.accelerateImmediately(project);
-        rawRecService.updateCostsAndTopNCandidates(project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectOperationPermission(projectName);
+        checkProjectNotSemiAuto(projectName);
+        projectService.accelerateImmediately(projectName);
+        rawRecService.updateCostsAndTopNCandidates(projectName);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, "", "");
     }
 }

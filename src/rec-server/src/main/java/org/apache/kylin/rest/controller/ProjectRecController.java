@@ -159,9 +159,10 @@ public class ProjectRecController extends NBasicController {
     @GetMapping(value = "/acceleration")
     @ResponseBody
     public EnvelopeResponse<Boolean> isAccelerating(@RequestParam("project") String project) {
-        checkProjectName(project);
-        checkProjectNotSemiAuto(project);
-        AbstractAsyncTask asyncTask = AsyncTaskManager.getInstance(project)
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
+        checkProjectNotSemiAuto(projectName);
+        AbstractAsyncTask asyncTask = AsyncTaskManager.getInstance(projectName)
                 .get(AsyncTaskManager.ASYNC_ACCELERATION_TASK);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS,
                 ((AsyncAccelerationTask) asyncTask).isAlreadyRunning(), "");
@@ -183,9 +184,13 @@ public class ProjectRecController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<Object> cleanAsyncAccelerateTag(@RequestParam("project") String project,
             @RequestParam("user") String user) {
-        checkProjectName(project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         checkRequiredArg("user", user);
-        AsyncTaskManager.cleanAccelerationTagByUser(project, user);
+        if (!user.equals(aclEvaluate.getCurrentUserName())) {
+            aclEvaluate.checkProjectAdminPermission(projectName);
+        }
+        AsyncTaskManager.cleanAccelerationTagByUser(projectName, user);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, null, "");
     }
 

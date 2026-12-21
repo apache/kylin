@@ -42,6 +42,7 @@ import org.apache.kylin.rest.service.ModelService;
 import org.apache.kylin.rest.service.ModelSmartService;
 import org.apache.kylin.rest.service.OptRecApproveService;
 import org.apache.kylin.rest.service.util.AutoIndexPlanRuleUtil;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
@@ -77,6 +78,9 @@ public class ModelRecController extends NBasicController {
 
     @Autowired
     private ModelSmartService modelSmartService;
+
+    @Autowired
+    private AclEvaluate aclEvaluate;
 
     @ApiOperation(value = "suggestModel", tags = { "AI" }, notes = "")
     @PostMapping(value = "/suggest_model")
@@ -141,9 +145,10 @@ public class ModelRecController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<Map<String, Object>> getAutoIndexPlanRules(@PathVariable(value = "model_id") String modelId,
                                                                        @RequestParam(value = "project") String project) {
-        checkProjectName(project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS,
-                modelSmartService.getAutoIndexPlanRule(modelId, project), "");
+                modelSmartService.getAutoIndexPlanRule(modelId, projectName), "");
     }
 
     @ApiOperation(value = "getIndexPlannerRules", tags = { "AI" }, notes = "Update Param: todo")
@@ -152,9 +157,10 @@ public class ModelRecController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<Map<String, Object>> getIndexPlannerRules(@PathVariable(value = "model_id") String modelId,
                                                                       @RequestParam(value = "project") String project) {
-        checkProjectName(project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS,
-                modelSmartService.getIndexPlannerRule(modelId, project), "");
+                modelSmartService.getIndexPlannerRule(modelId, projectName), "");
     }
 
     // ---------------------- Deprecated It will be deleted later ----------------------
@@ -187,8 +193,9 @@ public class ModelRecController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<AutoIndexPlanWhiteListResponse> getWhiteList(
             @PathVariable(value = "model_id") String modelId, @RequestParam(value = "project") String project) {
-        checkProjectName(project);
-        List<Long> indexes = modelSmartService.getAutoIndexPlanWhiteList(modelId, project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
+        List<Long> indexes = modelSmartService.getAutoIndexPlanWhiteList(modelId, projectName);
         AutoIndexPlanWhiteListResponse response = new AutoIndexPlanWhiteListResponse(indexes);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, response, "");
     }
@@ -199,8 +206,9 @@ public class ModelRecController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<String> addWhiteList(@PathVariable(value = "model_id") String modelId,
                                                  @RequestBody WhiteListIndexRequest request) {
-        checkProjectName(request.getProject());
-        modelSmartService.addToAutoIndexPlanWhiteList(modelId, request.getProject(), request.getIndexes());
+        String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
+        modelSmartService.addToAutoIndexPlanWhiteList(modelId, projectName, request.getIndexes());
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, null, "");
     }
 
@@ -210,8 +218,9 @@ public class ModelRecController extends NBasicController {
     @WaitForSyncBeforeRPC
     public EnvelopeResponse<String> deleteWhiteList(@PathVariable(value = "model_id") String modelId,
                                                     @RequestBody WhiteListIndexRequest request) {
-        checkProjectName(request.getProject());
-        modelSmartService.deleteFromAutoIndexPlanWhiteList(modelId, request.getProject(), request.getIndexes());
+        String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
+        modelSmartService.deleteFromAutoIndexPlanWhiteList(modelId, projectName, request.getIndexes());
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, null, "");
     }
 
