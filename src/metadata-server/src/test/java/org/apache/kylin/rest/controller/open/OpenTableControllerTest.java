@@ -46,13 +46,16 @@ import org.apache.kylin.rest.service.ProjectService;
 import org.apache.kylin.rest.service.TableService;
 import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -200,7 +203,7 @@ public class OpenTableControllerTest extends NLocalFileMetadataTestCase {
         tableLoadRequest.setNeedSampling(false);
         tableLoadRequest.setProject("default");
         tableLoadRequest.setSamplingRows(0);
-        Mockito.doNothing().when(openTableController).updateDataSourceType("default", 9);
+        Mockito.when(projectService.getDataSourceType("default")).thenReturn("8");
         Mockito.doAnswer(x -> null).when(nTableController).loadTables(tableLoadRequest);
         mockMvc.perform(MockMvcRequestBuilders.post("/api/tables") //
                 .contentType(MediaType.APPLICATION_JSON) //
@@ -208,6 +211,10 @@ public class OpenTableControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON))) //
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(openTableController).loadTables(tableLoadRequest);
+        InOrder inOrder = Mockito.inOrder(aclEvaluate, projectService, nTableController);
+        inOrder.verify(aclEvaluate).checkProjectWritePermission("default");
+        inOrder.verify(projectService).setDataSourceType("default", "9");
+        inOrder.verify(nTableController).loadTables(tableLoadRequest);
 
         tableLoadRequest.setNeedSampling(true);
         tableLoadRequest.setSamplingRows(10_000);
@@ -252,7 +259,7 @@ public class OpenTableControllerTest extends NLocalFileMetadataTestCase {
         tableLoadRequest.setTables(tableExtInfoList);
         tableLoadRequest.setNeedSampling(false);
         tableLoadRequest.setProject("default");
-        Mockito.doNothing().when(openTableController).updateDataSourceType("default", 9);
+        Mockito.when(projectService.getDataSourceType("default")).thenReturn("8");
         Mockito.doAnswer(x -> null).when(nTableController).loadAWSTablesCompatibleCrossAccount(tableLoadRequest);
         mockMvc.perform(MockMvcRequestBuilders.post("/api/tables/compatibility/aws") //
                 .contentType(MediaType.APPLICATION_JSON) //
@@ -260,6 +267,10 @@ public class OpenTableControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON))) //
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(openTableController).loadAWSTablesCompatibleCrossAccount(tableLoadRequest);
+        InOrder inOrder = Mockito.inOrder(aclEvaluate, projectService, nTableController);
+        inOrder.verify(aclEvaluate).checkProjectWritePermission("default");
+        inOrder.verify(projectService).setDataSourceType("default", "9");
+        inOrder.verify(nTableController).loadAWSTablesCompatibleCrossAccount(tableLoadRequest);
 
         tableLoadRequest.setNeedSampling(true);
         tableLoadRequest.setSamplingRows(10000);
@@ -279,6 +290,26 @@ public class OpenTableControllerTest extends NLocalFileMetadataTestCase {
                 .andExpect(MockMvcResultMatchers.status().isInternalServerError());
         Mockito.verify(openTableController).loadAWSTablesCompatibleCrossAccount(tableLoadRequest);
 
+    }
+
+    @Test
+    public void testTableLoadsRequireProjectWriteBeforeUpdatingSourceType() {
+        Mockito.doThrow(new AccessDeniedException("Project write permission required")).when(aclEvaluate)
+                .checkProjectWritePermission("default");
+
+        TableLoadRequest tableRequest = new TableLoadRequest();
+        tableRequest.setProject("dEfault");
+        tableRequest.setNeedSampling(false);
+        Assert.assertThrows(AccessDeniedException.class, () -> openTableController.loadTables(tableRequest));
+
+        AWSTableLoadRequest awsRequest = new AWSTableLoadRequest();
+        awsRequest.setProject("dEfault");
+        awsRequest.setNeedSampling(false);
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openTableController.loadAWSTablesCompatibleCrossAccount(awsRequest));
+
+        Mockito.verify(aclEvaluate, Mockito.times(2)).checkProjectWritePermission("default");
+        Mockito.verifyNoInteractions(projectService, nTableController);
     }
 
     @Test

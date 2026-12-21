@@ -52,6 +52,7 @@ import org.apache.kylin.rest.response.PreUnloadTableResponse;
 import org.apache.kylin.rest.response.UpdateAWSTableExtDescResponse;
 import org.apache.kylin.rest.service.ProjectService;
 import org.apache.kylin.rest.service.TableService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -80,6 +81,9 @@ public class OpenTableController extends NBasicController {
     @Autowired
     private ProjectService projectService;
 
+    @Autowired
+    private AclEvaluate aclEvaluate;
+
     private static final Integer MAX_SAMPLING_ROWS = 20_000_000;
     private static final Integer MIN_SAMPLING_ROWS = 10_000;
 
@@ -93,8 +97,8 @@ public class OpenTableController extends NBasicController {
         return table;
     }
 
-    @VisibleForTesting
-    public void updateDataSourceType(String project, int dataSourceType) {
+    private void updateDataSourceType(String project, int dataSourceType) {
+        aclEvaluate.checkProjectWritePermission(project);
         String sourceType = String.valueOf(dataSourceType);
         if (!sourceType.equals(projectService.getDataSourceType(project))) {
             projectService.setDataSourceType(project, sourceType);
@@ -148,7 +152,7 @@ public class OpenTableController extends NBasicController {
             throw new KylinException(UNSUPPORTED_DATA_SOURCE_TYPE,
                     "Only support Hive as the data source. (data_source_type = 9 || 8)");
         }
-        updateDataSourceType(tableLoadRequest.getProject(), tableLoadRequest.getDataSourceType());
+        updateDataSourceType(projectName, tableLoadRequest.getDataSourceType());
 
         return tableController.loadTables(tableLoadRequest);
     }
@@ -175,7 +179,7 @@ public class OpenTableController extends NBasicController {
             throw new KylinException(UNSUPPORTED_DATA_SOURCE_TYPE,
                     "Only support Hive as the data source. (data_source_type = 9 || 8)");
         }
-        updateDataSourceType(tableLoadRequest.getProject(), tableLoadRequest.getDataSourceType());
+        updateDataSourceType(projectName, tableLoadRequest.getDataSourceType());
         return tableController.loadAWSTablesCompatibleCrossAccount(tableLoadRequest);
     }
 
