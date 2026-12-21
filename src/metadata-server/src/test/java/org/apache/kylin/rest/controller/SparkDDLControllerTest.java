@@ -100,6 +100,7 @@ public class SparkDDLControllerTest extends NLocalFileMetadataTestCase {
         mockMvc.perform(MockMvcRequestBuilders.get("/api/spark_source/ddl/sync").contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Mockito.verify(sparkDDLService).syncLogicalViews();
 
         mockMvc.perform(MockMvcRequestBuilders.get("/api/spark_source/ddl/view_list?project=ssb")
                 .contentType(MediaType.APPLICATION_JSON)

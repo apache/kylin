@@ -27,7 +27,6 @@ import org.apache.kylin.rest.request.ViewRequest;
 import org.apache.kylin.rest.response.EnvelopeResponse;
 import org.apache.kylin.rest.response.LogicalViewResponse;
 import org.apache.kylin.rest.service.SparkDDLService;
-import org.apache.spark.sql.LogicalViewLoader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -73,7 +72,7 @@ public class SparkDDLController extends NBasicController {
     @GetMapping(value = "/ddl/sync")
     @ResponseBody
     public EnvelopeResponse<String> sync() {
-        LogicalViewLoader.syncViewFromDB();
+        sparkDDLService.syncLogicalViews();
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, "", "");
     }
 

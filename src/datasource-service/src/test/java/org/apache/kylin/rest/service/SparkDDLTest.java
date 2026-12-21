@@ -39,9 +39,12 @@ import org.apache.kylin.metadata.model.TableExtDesc;
 import org.apache.kylin.metadata.view.LogicalView;
 import org.apache.kylin.metadata.view.LogicalViewManager;
 import org.apache.kylin.rest.constant.Constant;
+import org.apache.kylin.rest.ddl.SourceTableCheck;
+import org.apache.kylin.rest.ddl.ViewCheck;
 import org.apache.kylin.rest.request.ViewRequest;
 import org.apache.kylin.rest.response.LoadTableResponse;
 import org.apache.kylin.rest.response.LogicalViewResponse;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.apache.spark.sql.LogicalViewLoader;
 import org.apache.spark.sql.SparderEnv;
 import org.apache.spark.sql.SparkSession;
@@ -52,6 +55,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -59,6 +63,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 public class SparkDDLTest extends NLocalFileMetadataTestCase {
   private SparkDDLService ddlService;
+  private AclEvaluate aclEvaluate;
   private TableExtService tableExtService;
   private TableService tableService;
   private IUserGroupService userGroupService;
@@ -116,6 +121,7 @@ public class SparkDDLTest extends NLocalFileMetadataTestCase {
     createTestMetadata();
 
     ddlService = Mockito.spy(new SparkDDLService());
+    aclEvaluate = Mockito.mock(AclEvaluate.class);
     tableExtService = Mockito.spy(new TableExtService());
     tableService = Mockito.spy(new TableService());
     userGroupService = Mockito.spy(NUserGroupService.class);
@@ -123,6 +129,7 @@ public class SparkDDLTest extends NLocalFileMetadataTestCase {
     Authentication authentication = new TestingAuthenticationToken("ADMIN",
         "ADMIN", Constant.ROLE_ADMIN);
     SecurityContextHolder.getContext().setAuthentication(authentication);
+    ReflectionTestUtils.setField(ddlService, "aclEvaluate", aclEvaluate);
     ReflectionTestUtils.setField(ddlService, "userGroupService", userGroupService);
     ReflectionTestUtils.setField(tableExtService, "tableService", tableService);
     getTestConfig().setProperty(DDL_LOGICAL_VIEW_CONFIG, "true");
@@ -153,17 +160,12 @@ public class SparkDDLTest extends NLocalFileMetadataTestCase {
           "kylin.source.ddl.logical-view-catchup-interval", LOGICAL_VIEW_CATCHUP_INTERVAL.toString());
 
       testHiveDDL();
+      Mockito.verify(aclEvaluate, Mockito.atLeastOnce()).checkProjectAdminPermission("ssb");
 
+      Mockito.doThrow(new AccessDeniedException("Project administration required")).when(aclEvaluate)
+          .checkProjectAdminPermission(Mockito.anyString());
       testLogicalView();
-
-      // User authentication
-      Authentication authentication = new TestingAuthenticationToken("USER1",
-          "", Constant.GROUP_ALL_USERS);
-      SecurityContextHolder.getContext().setAuthentication(authentication);
-      assertKylinExeption(
-          () ->
-              ddlService.executeSQL(new ViewRequest("ssb", CREATEVIEW_SQL1)),
-          "");
+      Mockito.verify(aclEvaluate, Mockito.atLeastOnce()).checkProjectWritePermission("demo");
     } finally {
       LogicalViewLoader.stopScheduler();
       LOADED_LOGICAL_VIEWS.clear();
@@ -172,6 +174,38 @@ public class SparkDDLTest extends NLocalFileMetadataTestCase {
         spark.stop();
       }
     }
+  }
+
+  @Test
+  public void testProjectReadRequiredForViewListAndDescription() {
+    Mockito.doThrow(new AccessDeniedException("Access is denied")).when(aclEvaluate)
+        .checkProjectReadPermission("demo");
+
+    Assert.assertThrows(AccessDeniedException.class, () -> ddlService.listAll("demo", ""));
+    Assert.assertThrows(AccessDeniedException.class, () -> ddlService.pluginsDescription("demo", "hive"));
+  }
+
+  @Test
+  public void testManualSyncRequiresSystemAdmin() {
+    Mockito.doThrow(new AccessDeniedException("Access is denied")).when(aclEvaluate).checkIsGlobalAdmin();
+
+    Assert.assertThrows(AccessDeniedException.class, () -> ddlService.syncLogicalViews());
+  }
+
+  @Test
+  public void testDdlPermissionsWithOptionalChecksDisabled() {
+    getTestConfig().setProperty(DDL_LOGICAL_VIEW_CONFIG, "false");
+    getTestConfig().setProperty(DDL_HIVE_CONFIG, "true");
+    getTestConfig().setProperty("kylin.source.ddl.check-skip",
+        SourceTableCheck.class.getName() + "," + ViewCheck.class.getName());
+    ViewRequest request = new ViewRequest("ssb", CREATEVIEW_SQL1, HIVE_VIEW);
+    AccessDeniedException writeDenied = new AccessDeniedException("Project write required");
+    AccessDeniedException adminDenied = new AccessDeniedException("Project administration required");
+    Mockito.doThrow(writeDenied).doNothing().when(aclEvaluate).checkProjectWritePermission("ssb");
+    Mockito.doThrow(adminDenied).when(aclEvaluate).checkProjectAdminPermission("ssb");
+
+    Assert.assertSame(writeDenied, Assert.assertThrows(AccessDeniedException.class, () -> ddlService.executeSQL(request)));
+    Assert.assertSame(adminDenied, Assert.assertThrows(AccessDeniedException.class, () -> ddlService.executeSQL(request)));
   }
 
   private void testHiveDDL() throws Exception {

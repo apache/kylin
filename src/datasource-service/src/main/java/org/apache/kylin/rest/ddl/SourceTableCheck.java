@@ -27,8 +27,6 @@ import org.apache.kylin.common.msg.MsgPicker;
 import org.apache.kylin.metadata.model.ISourceAware;
 import org.apache.kylin.metadata.model.NTableMetadataManager;
 import org.apache.kylin.metadata.model.TableDesc;
-import org.apache.kylin.rest.security.AclPermission;
-import org.apache.kylin.rest.util.AclPermissionUtil;
 import org.apache.spark.ddl.DDLCheck;
 import org.apache.spark.ddl.DDLCheckContext;
 import org.apache.spark.sql.SparderEnv;
@@ -64,7 +62,6 @@ public class SourceTableCheck implements DDLCheck {
         val spark = SparderEnv.getSparkSession();
         KylinConfig config = KylinConfig.getInstanceFromEnv();
         LogicalPlan logicalPlan = null;
-        checkACLPermission(context);
         try {
             logicalPlan = spark.sessionState().sqlParser().parsePlan(context.getSql());
         } catch (Throwable t) {
@@ -95,19 +92,6 @@ public class SourceTableCheck implements DDLCheck {
                     throwException(MsgPicker.getMsg().getDDLLogicalViewSourceTableError(tableName));
                 }
             }
-        }
-    }
-
-    private void checkACLPermission(DDLCheckContext context) {
-        if (context.isHiveCommand()
-                && !AclPermissionUtil.hasProjectAdminPermission(context.getProject(), context.getGroups())) {
-            throwException("Only project administrator can do Hive operations");
-        }
-        if (!context.isHiveCommand()
-                && (!AclPermissionUtil.hasProjectAdminPermission(context.getProject(), context.getGroups())
-                        && !AclPermissionUtil.isSpecificPermissionInProject(context.getProject(), context.getGroups(),
-                                AclPermission.MANAGEMENT))) {
-            throwException("Only project administrator or modeler can do Logical View operations");
         }
     }
 }

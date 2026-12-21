@@ -44,6 +44,7 @@ import org.apache.kylin.rest.ddl.SourceTableCheck;
 import org.apache.kylin.rest.ddl.ViewCheck;
 import org.apache.kylin.rest.request.ViewRequest;
 import org.apache.kylin.rest.response.LogicalViewResponse;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.apache.kylin.rest.util.AclPermissionUtil;
 import org.apache.spark.ddl.DDLCheck;
 import org.apache.spark.ddl.DDLCheckContext;
@@ -51,6 +52,7 @@ import org.apache.spark.sql.LogicalViewLoader;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparderEnv;
 import org.apache.spark.sql.SparkSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import lombok.val;
@@ -62,7 +64,11 @@ public class SparkDDLService extends BasicService {
 
     private final List<DDLCheck> allChecks = Lists.newArrayList(new SourceTableCheck(), new ViewCheck());
 
+    @Autowired
+    private AclEvaluate aclEvaluate;
+
     public String executeSQL(ViewRequest request) {
+        aclEvaluate.checkProjectWritePermission(request.getDdlProject());
         if (!KylinConfig.getInstanceFromEnv().isDDLEnabled()) {
             throw new KylinException(DDL_CHECK_ERROR, "DDL function has not been turned on.");
         }
@@ -75,6 +81,10 @@ public class SparkDDLService extends BasicService {
         Collections.sort(ddlCheckers);
         for (DDLCheck checker : ddlCheckers) {
             checker.check(context);
+        }
+        // Commands not classified as logical-view operations require project administration.
+        if (!context.isLogicalViewCommand()) {
+            aclEvaluate.checkProjectAdminPermission(context.getProject());
         }
         final StringBuilder result = new StringBuilder();
         SparkSession session = SparderEnv.getSparkSession();
@@ -108,6 +118,7 @@ public class SparkDDLService extends BasicService {
     }
 
     public List<List<String>> pluginsDescription(String project, String pageType) {
+        aclEvaluate.checkProjectReadPermission(project);
         if (!KylinConfig.getInstanceFromEnv().isDDLEnabled()) {
             throw new KylinException(DDL_CHECK_ERROR, "DDL function has not been turned on.");
         }
@@ -121,6 +132,11 @@ public class SparkDDLService extends BasicService {
             descriptionCN.addAll(Arrays.asList(description[1].split("\t")));
         }
         return Lists.newArrayList(descriptionEN, descriptionCN);
+    }
+
+    public void syncLogicalViews() {
+        aclEvaluate.checkIsGlobalAdmin();
+        LogicalViewLoader.syncViewFromDB();
     }
 
     private void saveLogicalView(DDLCheckContext context) {
@@ -144,6 +160,7 @@ public class SparkDDLService extends BasicService {
     }
 
     public List<LogicalViewResponse> listAll(String project, String tableName) {
+        aclEvaluate.checkProjectReadPermission(project);
         List<LogicalView> logicalViews = LogicalViewManager.getInstance(KylinConfig.getInstanceFromEnv()).list();
         if (StringUtils.isNotBlank(tableName)) {
             logicalViews = logicalViews.stream().filter(
