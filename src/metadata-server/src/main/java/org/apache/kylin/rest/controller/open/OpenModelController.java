@@ -83,6 +83,7 @@ import org.apache.kylin.rest.service.FusionIndexService;
 import org.apache.kylin.rest.service.FusionModelService;
 import org.apache.kylin.rest.service.ModelService;
 import org.apache.kylin.rest.service.ModelTdsService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.apache.kylin.rest.util.AclPermissionUtil;
 import org.apache.kylin.tool.bisync.SyncContext;
 import org.apache.kylin.tool.bisync.model.SyncModel;
@@ -138,11 +139,15 @@ public class OpenModelController extends NBasicController {
     @Autowired
     private ModelService modelService;
 
+    @Autowired
+    private AclEvaluate aclEvaluate;
+
     @ApiOperation(value = "createModel", tags = { "AI" })
     @PostMapping
     @ResponseBody
     public EnvelopeResponse<BuildBaseIndexResponse> createModel(@RequestBody ModelRequest modelRequest) {
         modelRequest.setProject(checkProjectName(modelRequest.getProject()));
+        aclEvaluate.checkProjectWritePermission(modelRequest.getProject());
         checkRequiredArg(ALIAS, modelRequest.getRawAlias());
         modelService.checkCCEmpty(modelRequest);
         modelRequest.toUpperCaseModelRequest();
@@ -172,6 +177,7 @@ public class OpenModelController extends NBasicController {
             @RequestParam(value = "only_normal_dim", required = false, defaultValue = "true") boolean onlyNormalDim,
             @RequestParam(value = "lite", required = false, defaultValue = "false") boolean lite) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         return modelController.getModels(modelId, modelAlias, exactMatch, projectName, owner, status, table, offset,
                 limit, sortBy, reverse, modelAliasOrOwner, Collections.singletonList(ModelAttributeEnum.BATCH),
                 lastModifyFrom, lastModifyTo, onlyNormalDim, lite);
@@ -191,6 +197,7 @@ public class OpenModelController extends NBasicController {
             @RequestParam(value = "reverse", required = false, defaultValue = "true") Boolean reverse,
             @RequestParam(value = "batch_index_ids", required = false) List<Long> batchIndexIds) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         NDataModel model = modelService.getModel(modelAlias, projectName);
         checkNonNegativeIntegerArg("page_offset", offset);
         checkNonNegativeIntegerArg("page_size", limit);
@@ -281,6 +288,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<NModelDescResponse> getModelDesc(@PathVariable("project") String project,
             @PathVariable("model") String modelAlias) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         val dataModel = modelService.getModel(modelAlias, projectName);
         if (dataModel.isStreaming()) {
             throw new KylinException(UNSUPPORTED_STREAMING_OPERATION,
@@ -297,6 +305,7 @@ public class OpenModelController extends NBasicController {
             @PathVariable("model") String modelAlias,
             @RequestBody ModelParatitionDescRequest modelParatitionDescRequest) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectWritePermission(projectName);
         String partitionDateFormat = null;
         if (modelParatitionDescRequest.getPartitionDesc() != null) {
             checkRequiredArg("partition_date_column",
@@ -318,6 +327,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<String> deleteModel(@PathVariable("model_name") String modelAlias,
             @RequestParam("project") String project) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectWritePermission(projectName);
         String modelId = modelService.getModelWithoutBrokenCheck(modelAlias, projectName).getId();
         return modelController.deleteModel(modelId, projectName);
     }
@@ -327,8 +337,9 @@ public class OpenModelController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<String> updateMultiPartitionMapping(@PathVariable("model_name") String modelAlias,
             @RequestBody MultiPartitionMappingRequest mappingRequest) {
-        checkValidityOfMultiPartitionMappingRequest(mappingRequest);
         String projectName = checkProjectName(mappingRequest.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
+        checkValidityOfMultiPartitionMappingRequest(mappingRequest);
         checkProjectMLP(projectName);
         mappingRequest.setProject(projectName);
         val modelId = modelService.getModel(modelAlias, mappingRequest.getProject()).getId();
@@ -341,6 +352,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<String> addMultiPartitionValues(@PathVariable("model_name") String modelAlias,
             @RequestBody UpdateMultiPartitionValueRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectOperationPermission(projectName);
         checkProjectMLP(projectName);
         val modelId = modelService.getModel(modelAlias, projectName).getId();
         return modelController.addMultiPartitionValues(modelId, request);
@@ -352,6 +364,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<String> updatePartitionSemantic(@PathVariable("model_name") String modelAlias,
             @RequestBody PartitionColumnRequest param) throws Exception {
         String projectName = checkProjectName(param.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         if (param.getMultiPartitionDesc() != null) {
             checkProjectMLP(projectName);
         }
@@ -370,6 +383,7 @@ public class OpenModelController extends NBasicController {
             @RequestParam(value = "server_port", required = false) Integer serverPort, HttpServletRequest request,
             HttpServletResponse response) throws IOException {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         String modelId = modelService.getModel(modelAlias, projectName).getId();
         String host = getHost(serverHost, request.getServerName());
         int port = getPort(serverPort, request.getServerPort());
@@ -392,6 +406,7 @@ public class OpenModelController extends NBasicController {
             @RequestParam(value = "measures", required = false) List<String> measures, HttpServletRequest request,
             HttpServletResponse response) throws IOException {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         String modelId = modelService.getModel(modelAlias, projectName).getId();
         String host = getHost(serverHost, request.getServerName());
         int port = getPort(serverPort, request.getServerPort());
@@ -419,6 +434,7 @@ public class OpenModelController extends NBasicController {
             @RequestBody ModelUpdateRequest modelRenameRequest) {
         checkRequiredArg("new_model_name", modelRenameRequest.getNewModelName());
         String projectName = checkProjectName(modelRenameRequest.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         String modelId = modelService.getModel(modelAlias, projectName).getId();
         checkRequiredArg(NModelController.MODEL_ID, modelId);
         return modelController.updateModelName(modelId, modelRenameRequest);
@@ -430,6 +446,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<String> updateModelStatus(@PathVariable("model_name") String modelAlias,
             @RequestBody ModelUpdateRequest modelRenameRequest) {
         String projectName = checkProjectName(modelRenameRequest.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         String modelId = modelService.getModel(modelAlias, projectName).getId();
         return modelController.updateModelStatus(modelId, modelRenameRequest);
     }
@@ -464,6 +481,7 @@ public class OpenModelController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<BuildBaseIndexResponse> updateSemantic(@RequestBody OpenModelRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         request.setProject(projectName);
         NDataModel model = modelService.getModel(request.getModelName(), request.getProject());
         request.setUuid(model.getId());
@@ -496,6 +514,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<SynchronizedCommentsResponse> commentsSynchronization(
             @RequestBody ModelRequest modelRequest) {
         modelRequest.setProject(checkProjectName(modelRequest.getProject()));
+        aclEvaluate.checkProjectWritePermission(modelRequest.getProject());
         checkRequiredArg(ALIAS, modelRequest.getRawAlias());
         checkRequiredArg(FACT_TABLE, modelRequest.getRootFactTableName());
         modelRequest.toUpperCaseModelRequest();
@@ -511,6 +530,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<String> cloneModel(@PathVariable("model_name") String modelAlias,
             @RequestBody ModelCloneRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         checkRequiredArg(MODEL_NAME, modelAlias);
         String modelId = modelService.getModel(modelAlias, projectName).getId();
         return modelController.cloneModel(modelId, request);
@@ -522,6 +542,7 @@ public class OpenModelController extends NBasicController {
     public EnvelopeResponse<ModelConfigResponse> getModelConfig(@RequestParam(value = "model") String modelAlias,
             @RequestParam(value = "project") String project) {
         String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
         ModelConfigResponse modelConfig = checkModelConfig(modelAlias, projectName);
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, modelConfig, "");
     }
@@ -531,6 +552,7 @@ public class OpenModelController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<ModelConfigResponse> addModelConfig(@RequestBody OpenModelConfigRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         ModelConfigResponse modelConfig = checkModelConfig(request.getModel(), projectName);
 
         checkConfigWhetherExist(modelConfig.getOverrideProps(), request.getCustomSettings().keySet(), true);
@@ -546,6 +568,7 @@ public class OpenModelController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<ModelConfigResponse> updateModelConfig(@RequestBody OpenModelConfigRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         ModelConfigResponse modelConfig = checkModelConfig(request.getModel(), projectName);
 
         checkConfigWhetherExist(modelConfig.getOverrideProps(), request.getCustomSettings().keySet(), false);
@@ -561,6 +584,7 @@ public class OpenModelController extends NBasicController {
     @ResponseBody
     public EnvelopeResponse<ModelConfigResponse> deleteModelConfig(@RequestBody OpenModelConfigRequest request) {
         String projectName = checkProjectName(request.getProject());
+        aclEvaluate.checkProjectWritePermission(projectName);
         ModelConfigResponse modelConfig = checkModelConfig(request.getModel(), projectName);
 
         checkConfigWhetherExist(modelConfig.getOverrideProps(), request.getDeleteCustomSettings(), false);

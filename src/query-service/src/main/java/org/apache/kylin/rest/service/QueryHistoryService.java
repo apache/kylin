@@ -273,6 +273,7 @@ public class QueryHistoryService extends BasicService implements AsyncTaskQueryH
     }
 
     public QueryHistoryFiltersResponse getQueryHistoryModels(QueryHistoryRequest request, int size) {
+        aclEvaluate.checkProjectReadPermission(request.getProject());
         val dataFlowManager = NDataflowManager.getInstance(KylinConfig.getInstanceFromEnv(), request.getProject());
         List<NDataflow> models = dataFlowManager.listAllDataflows();
         List<String> modelList = models.stream()

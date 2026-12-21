@@ -70,6 +70,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -736,6 +737,17 @@ public class QueryHistoryServiceTest extends NLocalFileMetadataTestCase {
         assertEquals(3, (int) response1.getSearchCount());
         Assert.assertEquals(2, response1.getEngines().size() + response1.getModels().size());
         Assert.assertEquals("nmodel_basic", response1.getModels().get(1));
+    }
+
+    @Test
+    public void testGetQueryHistoryModelsRequiresProjectRead() {
+        QueryHistoryRequest request = new QueryHistoryRequest();
+        request.setProject(PROJECT);
+        AccessDeniedException denied = new AccessDeniedException("Project read permission required");
+        Mockito.doThrow(denied).when(aclEvaluate).checkProjectReadPermission(PROJECT);
+
+        Assert.assertSame(denied, Assert.assertThrows(AccessDeniedException.class,
+                () -> queryHistoryService.getQueryHistoryModels(request, 10)));
     }
 
     @Test

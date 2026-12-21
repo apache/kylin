@@ -85,6 +85,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -263,6 +264,102 @@ public class OpenModelControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
         Mockito.verify(openModelController).getModelDesc(project, modelAlias);
+        Mockito.verify(aclEvaluate).checkProjectReadPermission(project);
+    }
+
+    @Test
+    public void testGetModelDescRequiresProjectRead() throws Exception {
+        String project = "default";
+        Mockito.doThrow(new AccessDeniedException("Project read permission required"))
+                .when(aclEvaluate).checkProjectReadPermission(project);
+
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/models/{project}/{model}/model_desc", project, "model1")
+                .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V4_PUBLIC_JSON)))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest());
+        Mockito.verify(aclEvaluate).checkProjectReadPermission(project);
+        Mockito.verifyNoInteractions(modelService);
+    }
+
+    @Test
+    public void testModelReadsRequireProjectReadBeforeMetadataAccess() {
+        String project = "dEfault";
+        String model = "model1";
+        Mockito.doThrow(new AccessDeniedException("Project read permission required"))
+                .when(aclEvaluate).checkProjectReadPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.getModels(project, null, model,
+                true, null, null, null, 0, 10, "last_modify", true, null, null, null, true, false));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.getIndexes(project, model, null,
+                0, 10, null, "last_modified", "", true, null));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.getModelConfig(model, project));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.exportModel(model, project, null, null, null, null, null, null));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.biExport(model, project, null, null, null, null, null, null, null, null));
+
+        Mockito.verifyNoInteractions(modelService, nModelController, fusionIndexService, tdsService);
+    }
+
+    @Test
+    public void testModelWritesRequireProjectWriteBeforeMetadataAccess() {
+        String project = "dEfault";
+        String model = "model1";
+        Mockito.doThrow(new AccessDeniedException("Project write permission required"))
+                .when(aclEvaluate).checkProjectWritePermission("default");
+
+        ModelRequest modelRequest = new ModelRequest();
+        modelRequest.setProject(project);
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.createModel(modelRequest));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.commentsSynchronization(modelRequest));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.deleteModel(model, project));
+
+        ModelCloneRequest cloneRequest = new ModelCloneRequest();
+        cloneRequest.setProject(project);
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.cloneModel(model, cloneRequest));
+
+        ModelUpdateRequest updateRequest = new ModelUpdateRequest();
+        updateRequest.setProject(project);
+        updateRequest.setNewModelName("new_model");
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.updateModelName(model, updateRequest));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.updateModelStatus(model, updateRequest));
+
+        OpenModelRequest semanticRequest = new OpenModelRequest();
+        semanticRequest.setProject(project);
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.updateSemantic(semanticRequest));
+
+        PartitionColumnRequest partitionRequest = new PartitionColumnRequest();
+        partitionRequest.setProject(project);
+        MultiPartitionMappingRequest mappingRequest = new MultiPartitionMappingRequest();
+        mappingRequest.setProject(project);
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.updatePartitionDesc(project, model, new ModelParatitionDescRequest()));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.updatePartitionSemantic(model, partitionRequest));
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.updateMultiPartitionMapping(model, mappingRequest));
+
+        OpenModelConfigRequest configRequest = new OpenModelConfigRequest();
+        configRequest.setProject(project);
+        configRequest.setModel(model);
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.addModelConfig(configRequest));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.updateModelConfig(configRequest));
+        Assert.assertThrows(AccessDeniedException.class, () -> openModelController.deleteModelConfig(configRequest));
+
+        Mockito.verifyNoInteractions(modelService, nModelController, fusionModelService);
+    }
+
+    @Test
+    public void testAddMultiPartitionValuesRequiresProjectOperationBeforeMetadataAccess() {
+        Mockito.doThrow(new AccessDeniedException("Project operation permission required"))
+                .when(aclEvaluate).checkProjectOperationPermission("default");
+        UpdateMultiPartitionValueRequest request = new UpdateMultiPartitionValueRequest();
+        request.setProject("dEfault");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> openModelController.addMultiPartitionValues("model1", request));
+
+        Mockito.verifyNoInteractions(modelService, nModelController);
     }
 
     @Test
