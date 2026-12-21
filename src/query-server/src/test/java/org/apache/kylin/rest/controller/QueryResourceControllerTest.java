@@ -22,15 +22,17 @@ import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLI
 
 import org.apache.kylin.common.util.JsonUtil;
 import org.apache.kylin.rest.service.QueryResourceService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
@@ -44,29 +46,42 @@ public class QueryResourceControllerTest {
     private QueryResourceController queryResourceController = Mockito.spy(new QueryResourceController());
     @Mock
     private QueryResourceService queryResourceService;
+    @Mock
+    private AclEvaluate aclEvaluate;
 
     @Before
     public void setup() {
         MockitoAnnotations.initMocks(this);
         mockMvc = MockMvcBuilders.standaloneSetup(queryResourceController)
                 .defaultRequest(MockMvcRequestBuilders.get("/")).build();
-        ReflectionTestUtils.setField(queryResourceController, "queryResourceService", queryResourceService);
     }
 
     @Test
     public void testAdjustQueryResource() throws Exception {
         QueryResourceService.QueryResource queryResource = new QueryResourceService.QueryResource();
         queryResource.setCores(1);
+        Mockito.when(queryResourceService.isAvailable()).thenReturn(true);
+        Mockito.when(queryResourceService.adjustQueryResource(queryResource)).thenReturn(queryResource);
         mockMvc.perform(MockMvcRequestBuilders.put("/api/resource/query/adjust").contentType(MediaType.APPLICATION_JSON)
                 .content(JsonUtil.writeValueAsString(queryResource))
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
-                .andExpect(MockMvcResultMatchers.status().isOk());
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.cores").value(queryResource.getCores()));
 
-        Mockito.verify(queryResourceController).adjustQueryResource(Mockito.any());
-        Mockito.when(queryResourceService.isAvailable()).thenReturn(true);
-        Mockito.when(queryResourceService.adjustQueryResource(queryResource)).thenReturn(queryResource);
-        Assert.assertEquals(queryResource.getCores(),
-                queryResourceController.adjustQueryResource(queryResource).getCores());
+        InOrder inOrder = Mockito.inOrder(aclEvaluate, queryResourceService);
+        inOrder.verify(aclEvaluate).checkIsGlobalAdmin();
+        inOrder.verify(queryResourceService).isAvailable();
+        inOrder.verify(queryResourceService).adjustQueryResource(queryResource);
+    }
+
+    @Test
+    public void testAdjustQueryResourceRequiresGlobalAdmin() {
+        Mockito.doThrow(new AccessDeniedException("System administrator required"))
+                .when(aclEvaluate).checkIsGlobalAdmin();
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> queryResourceController.adjustQueryResource(new QueryResourceService.QueryResource()));
+        Mockito.verifyNoInteractions(queryResourceService);
     }
 
     @Test

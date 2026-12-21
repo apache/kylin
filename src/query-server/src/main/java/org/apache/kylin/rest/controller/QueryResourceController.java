@@ -25,6 +25,7 @@ import java.util.Set;
 import org.apache.kylin.guava30.shaded.common.collect.Sets;
 import org.apache.kylin.rest.service.QueryResourceService;
 import org.apache.kylin.rest.service.QueryResourceService.QueryResource;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -41,9 +42,13 @@ public class QueryResourceController {
     @Autowired
     private QueryResourceService queryResourceService;
 
+    @Autowired
+    private AclEvaluate aclEvaluate;
+
     @PutMapping(value = "/adjust")
     @ResponseBody
     public QueryResource adjustQueryResource(@RequestBody QueryResource resource) {
+        aclEvaluate.checkIsGlobalAdmin();
         if (queryResourceService.isAvailable()) {
             return queryResourceService.adjustQueryResource(resource);
         }
