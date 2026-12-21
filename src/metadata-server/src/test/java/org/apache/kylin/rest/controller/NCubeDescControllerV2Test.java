@@ -23,14 +23,18 @@ import org.apache.kylin.common.util.NLocalFileMetadataTestCase;
 import org.apache.kylin.rest.constant.Constant;
 import org.apache.kylin.rest.controller.v2.NCubeDescControllerV2;
 import org.apache.kylin.rest.service.ModelService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.junit.After;
+import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -44,6 +48,9 @@ public class NCubeDescControllerV2Test extends NLocalFileMetadataTestCase {
 
     @Mock
     private ModelService modelService;
+
+    @Mock
+    private AclEvaluate aclEvaluate;
 
     @InjectMocks
     private NCubeDescControllerV2 nCubesControllerV2 = Mockito.spy(new NCubeDescControllerV2());
@@ -74,11 +81,23 @@ public class NCubeDescControllerV2Test extends NLocalFileMetadataTestCase {
     @Test
     public void testGetCube() throws Exception {
         Mockito.doAnswer(x -> null).when(modelService).getCubeWithExactModelName("nmodel_basic", "default");
-        mockMvc.perform(MockMvcRequestBuilders.get("/api/cube_desc/default/nmodel_basic")
+        mockMvc.perform(MockMvcRequestBuilders.get("/api/cube_desc/dEfault/nmodel_basic")
                 .contentType(MediaType.APPLICATION_JSON) //
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_V2_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
-        Mockito.verify(nCubesControllerV2).getCube("default", "nmodel_basic");
+        InOrder inOrder = Mockito.inOrder(aclEvaluate, modelService);
+        inOrder.verify(aclEvaluate).checkProjectReadPermission("default");
+        inOrder.verify(modelService).getCubeWithExactModelName("nmodel_basic", "default");
+    }
+
+    @Test
+    public void testGetCubeRequiresProjectReadBeforeLookup() {
+        Mockito.doThrow(new AccessDeniedException("Project read permission required"))
+                .when(aclEvaluate).checkProjectReadPermission("default");
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> nCubesControllerV2.getCube("dEfault", "nmodel_basic"));
+        Mockito.verifyNoInteractions(modelService);
     }
 
 }

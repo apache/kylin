@@ -25,6 +25,7 @@ import org.apache.kylin.rest.response.EnvelopeResponse;
 import org.apache.kylin.rest.response.NCubeDescResponse;
 import org.apache.kylin.rest.response.NCubeResponse;
 import org.apache.kylin.rest.service.ModelService;
+import org.apache.kylin.rest.util.AclEvaluate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,13 +44,17 @@ public class NCubeDescControllerV2 extends NBasicController {
     @Qualifier("modelService")
     private ModelService modelService;
 
+    @Autowired
+    private AclEvaluate aclEvaluate;
+
     @ApiOperation(value = "getCube", tags = { "AI" })
     @GetMapping(value = "/{projectName}/{cubeName}")
     @ResponseBody
     public EnvelopeResponse<NCubeResponse> getCube(@PathVariable("projectName") String project,
             @PathVariable("cubeName") String modelAlias) {
-        checkProjectName(project);
-        NCubeDescResponse cubeDesc = modelService.getCubeWithExactModelName(modelAlias, project);
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
+        NCubeDescResponse cubeDesc = modelService.getCubeWithExactModelName(modelAlias, projectName);
 
         return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, new NCubeResponse(cubeDesc), "");
     }
