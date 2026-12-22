@@ -23,6 +23,8 @@ import static org.apache.kylin.common.constant.HttpConstant.HTTP_VND_APACHE_KYLI
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
+import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -49,6 +51,7 @@ import org.apache.kylin.rest.request.OwnerChangeRequest;
 import org.apache.kylin.rest.request.ProjectConfigRequest;
 import org.apache.kylin.rest.request.ProjectExclusionRequest;
 import org.apache.kylin.rest.request.ProjectGeneralInfoRequest;
+import org.apache.kylin.rest.request.ProjectKerberosInfoRequest;
 import org.apache.kylin.rest.request.ProjectRequest;
 import org.apache.kylin.rest.request.PushDownConfigRequest;
 import org.apache.kylin.rest.request.PushDownProjectConfigRequest;
@@ -69,11 +72,14 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
+import org.junit.rules.TemporaryFolder;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -82,6 +88,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.multipart.MultipartFile;
 
 import lombok.val;
 
@@ -91,6 +98,9 @@ public class NProjectControllerTest extends NLocalFileMetadataTestCase {
 
     @Rule
     public ExpectedException thrown = ExpectedException.none();
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @Mock
     private AclEvaluate aclEvaluate = Mockito.spy(AclEvaluate.class);
@@ -573,6 +583,39 @@ public class NProjectControllerTest extends NLocalFileMetadataTestCase {
                 .accept(MediaType.parseMediaType(HTTP_VND_APACHE_KYLIN_JSON)))
                 .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
         Mockito.verify(nProjectController).updateYarnQueue("project", request);
+    }
+
+    @Test
+    public void testUpdateProjectKerberosInfoDeniedBeforeStaging() {
+        String project = "default";
+        ProjectKerberosInfoRequest request = new ProjectKerberosInfoRequest();
+        MultipartFile upload = Mockito.mock(MultipartFile.class);
+        Mockito.doThrow(new AccessDeniedException("Access denied")).when(aclEvaluate)
+                .checkProjectAdminPermission(project);
+
+        Assert.assertThrows(AccessDeniedException.class,
+                () -> nProjectController.updateProjectKerberosInfo(project, upload, request));
+
+        Mockito.verifyNoInteractions(projectService, upload);
+    }
+
+    @Test
+    public void testUpdateProjectKerberosInfoChecksPermissionBeforeStaging() throws Exception {
+        String project = "default";
+        ProjectKerberosInfoRequest request = new ProjectKerberosInfoRequest();
+        request.setPrincipal("test@EXAMPLE.COM");
+        MultipartFile upload = Mockito.mock(MultipartFile.class);
+        File stagedFile = temporaryFolder.newFile();
+        Files.write(stagedFile.toPath(), new byte[] { 1, 2, 3 });
+        Mockito.when(projectService.generateTempKeytab(request.getPrincipal(), upload)).thenReturn(stagedFile);
+
+        nProjectController.updateProjectKerberosInfo(project, upload, request);
+
+        InOrder order = Mockito.inOrder(aclEvaluate, projectService);
+        order.verify(aclEvaluate).checkProjectAdminPermission(project);
+        order.verify(projectService).generateTempKeytab(request.getPrincipal(), upload);
+        order.verify(projectService).updateProjectKerberosInfo(project, request);
+        Assert.assertEquals("AQID", request.getKeytab());
     }
 
     @Test

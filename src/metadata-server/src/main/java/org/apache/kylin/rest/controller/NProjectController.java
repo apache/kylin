@@ -423,6 +423,7 @@ public class NProjectController extends NBasicController {
     public EnvelopeResponse<String> updateProjectKerberosInfo(@PathVariable("project") String project,
             @RequestParam("file") MultipartFile keytabFile, ProjectKerberosInfoRequest projectKerberosInfoRequest)
             throws Exception {
+        aclEvaluate.checkProjectAdminPermission(project);
         File file = projectService.generateTempKeytab(projectKerberosInfoRequest.getPrincipal(), keytabFile);
         projectKerberosInfoRequest.setKeytab(FileUtils.encodeBase64File(file.getAbsolutePath()));
         projectService.updateProjectKerberosInfo(project, projectKerberosInfoRequest);
