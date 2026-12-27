@@ -9,7 +9,7 @@ Apache Kylin
 
 Apache Kylin is an open source Distributed Analytics Engine, contributed by eBay Inc., it provides a SQL interface and multi-dimensional analysis (OLAP) on Hadoop with support for extremely large datasets.
 
-For more details, see the website [http://kylin.apache.org](http://kylin.apache.org), Chinese version:[http://kylin.apache.org/cn/](http://kylin.apache.org/cn/).
+For more details, see the website [http://kylin.apache.org](http://kylin.apache.org), Chinese version:`http://kylin.apache.org/cn/`.
 
 Develop
 =============
@@ -40,13 +40,13 @@ docker run -d \
 apachekylin/apache-kylin-standalone:4.0.0
 ```
 
-You can learn more about this docker image on Kylin's [website](http://kylin.apache.org/docs40/install/kylin_docker.html).
+You can learn more about this docker image on Kylin's website.
 
 
 
 Documentation
 =============
-Please refer to [http://kylin.apache.org/docs40/](http://kylin.apache.org/docs40/).
+Please refer to `http://kylin.apache.org/docs40/`.
 
 Get Help
 ============
