@@ -96,6 +96,16 @@
               </common-tip>
             </el-dropdown-item>
             <el-dropdown-item
+              command="exportOssie"
+              :class="{'disabled-action': currentModel.status === 'BROKEN'}"
+              v-if="metadataActions.includes('executeModelMetadata') || modelActions.includes('exportTDS')">
+              <common-tip
+                :content="$t('brokenModelExportOssieTip')"
+                :disabled="currentModel.status !== 'BROKEN'">
+                <span>{{$t('exportOssie')}}</span>
+              </common-tip>
+            </el-dropdown-item>
+            <el-dropdown-item
               v-if="modelActions.includes('storageSetting')"
               command="storageSetting"
               :class="{'disabled-action': disableStorageSetting(this.currentModel)}">
@@ -526,6 +536,9 @@ export default class ModelActions extends Vue {
       case 'exportTDS':
         flag = modelDesc.model_type === 'BATCH'
         break
+      case 'exportOssie':
+        flag = modelDesc.status !== 'BROKEN'
+        break
       case 'clone':
         flag = modelDesc.model_type === 'BATCH'
         break
@@ -613,6 +626,9 @@ export default class ModelActions extends Vue {
       const project = this.currentSelectedProject
       const type = 'one'
       await this.callModelsExportModal({ project, form, type })
+    } else if (command === 'exportOssie') {
+      if (modelDesc.status === 'BROKEN') return
+      this.handlerExportOssie(modelDesc)
     } else if (command === 'exportTDS') {
       if (modelDesc.status === 'BROKEN') return
       if (modelDesc.status === 'OFFLINE') {
@@ -689,6 +705,17 @@ export default class ModelActions extends Vue {
       model: '',
       owner: ''
     }
+  }
+
+  handlerExportOssie (modelDesc) {
+    const { uuid, model_id = uuid } = modelDesc
+    const project = encodeURIComponent(this.currentSelectedProject)
+    const dom = document.createElement('a')
+    dom.href = `${location.protocol}//${location.host}${apiUrl}models/${encodeURIComponent(model_id)}/export_ossie?project=${project}&format=zip`
+    dom.download = true
+    document.body.appendChild(dom)
+    dom.click()
+    document.body.removeChild(dom)
   }
 
   handlerExportTDS () {

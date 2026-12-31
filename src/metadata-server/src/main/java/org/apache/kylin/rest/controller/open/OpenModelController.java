@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -81,6 +82,7 @@ import org.apache.kylin.rest.response.OpenGetIndexResponse.IndexDetail;
 import org.apache.kylin.rest.response.SynchronizedCommentsResponse;
 import org.apache.kylin.rest.service.FusionIndexService;
 import org.apache.kylin.rest.service.FusionModelService;
+import org.apache.kylin.rest.service.ModelOssieExportService;
 import org.apache.kylin.rest.service.ModelService;
 import org.apache.kylin.rest.service.ModelTdsService;
 import org.apache.kylin.rest.util.AclEvaluate;
@@ -129,6 +131,10 @@ public class OpenModelController extends NBasicController {
     @Autowired
     @Qualifier("modelTdsService")
     private ModelTdsService tdsService;
+
+    @Autowired
+    @Qualifier("modelOssieExportService")
+    private ModelOssieExportService ossieExportService;
 
     @Autowired
     private FusionIndexService fusionIndexService;
@@ -392,6 +398,40 @@ public class OpenModelController extends NBasicController {
         SyncModel syncModel = tdsService.exportModel(syncContext);
         tdsService.preCheckNameConflict(syncModel);
         tdsService.dumpSyncModel(syncContext, syncModel, response);
+    }
+
+    @ApiOperation(value = "export model as Apache Ossie", tags = { "QE" }, notes = "Add URL: {model_name}")
+    @GetMapping(value = "/{model_name:.+}/export_ossie")
+    @ResponseBody
+    public void exportModelOssie(@PathVariable("model_name") String modelAlias,
+            @RequestParam(value = "project") String project,
+            @RequestParam(value = "format", required = false, defaultValue = "zip") String format,
+            HttpServletResponse response) throws IOException {
+        String projectName = checkProjectName(project);
+        aclEvaluate.checkProjectReadPermission(projectName);
+        String modelId = modelService.getModel(modelAlias, projectName).getId();
+        ossieExportService.exportOssie(projectName, modelId, format, response);
+    }
+
+    @ApiOperation(value = "validate Apache Ossie YAML/JSON", tags = { "QE" })
+    @PostMapping(value = "/validate_ossie", consumes = { "text/plain", "application/json", "application/x-yaml",
+            "application/yaml" })
+    @ResponseBody
+    public EnvelopeResponse<Map<String, Object>> validateOssie(@RequestBody String ossieContent) throws IOException {
+        return new EnvelopeResponse<>(KylinException.CODE_SUCCESS, ossieExportService.validateOssie(ossieContent), "");
+    }
+
+    @ApiOperation(value = "preview import Apache Ossie model with optional sidecar", tags = { "QE" })
+    @PostMapping(value = "/preview_import_ossie")
+    @ResponseBody
+    public EnvelopeResponse<Map<String, Object>> previewImportOssie(@RequestParam(value = "project") String project,
+            @RequestBody Map<String, String> payload) throws IOException {
+        String projectName = checkProjectName(project);
+        String ossieYaml = payload != null ? payload.get("ossie_yaml") : null;
+        String sidecarYaml = payload != null ? payload.get("sidecar_yaml") : null;
+        checkRequiredArg("ossie_yaml", ossieYaml);
+        return new EnvelopeResponse<>(KylinException.CODE_SUCCESS,
+                ossieExportService.previewImportOssie(projectName, ossieYaml, sidecarYaml), "");
     }
 
     @ApiOperation(value = "bi export", tags = { "QE" })

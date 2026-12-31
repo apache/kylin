@@ -426,6 +426,7 @@
         <module>src/query</module>
         <module>src/core-common</module>
         <module>src/core-metadata</module>
+        <module>src/ossie-converter</module>
         <module>src/distributed-lock-ext</module>
         <module>src/core-metrics</module>
         <module>src/source-hive</module>
@@ -477,6 +478,11 @@
             <dependency>
                 <groupId>org.apache.kylin</groupId>
                 <artifactId>kylin-engine-spark</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.kylin</groupId>
+                <artifactId>kylin-ossie-converter</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
