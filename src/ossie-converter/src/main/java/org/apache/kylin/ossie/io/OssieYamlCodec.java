@@ -1,0 +1,198 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.kylin.ossie.io;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Map;
+
+import org.apache.kylin.ossie.model.ConversionReport;
+import org.apache.kylin.ossie.model.KylinModelJson;
+import org.apache.kylin.ossie.model.KylinSidecarBinding;
+import org.apache.kylin.ossie.model.OssieModel;
+import org.yaml.snakeyaml.DumperOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+
+/**
+ * Codec reading/writing Ossie YAML/JSON, Kylin Sidecar YAML, and Kylin Model JSON.
+ * Uses only Jackson + SnakeYAML (safe loader) with zero external format dependencies.
+ */
+public final class OssieYamlCodec {
+
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper()
+            .enable(SerializationFeature.INDENT_OUTPUT)
+            .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+
+    private OssieYamlCodec() {
+    }
+
+    private static Yaml newDumper() {
+        DumperOptions opts = new DumperOptions();
+        opts.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+        opts.setPrettyFlow(false);
+        opts.setIndent(2);
+        opts.setIndicatorIndent(2);
+        opts.setIndentWithIndicator(true);
+        opts.setWidth(120);
+        return new Yaml(opts);
+    }
+
+    private static Yaml newSafeLoader() {
+        return new Yaml(new SafeConstructor());
+    }
+
+    public static ObjectMapper jsonMapper() {
+        return JSON_MAPPER;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> parseAsMap(String content, boolean isJson) throws IOException {
+        if (content == null || content.trim().isEmpty()) {
+            throw new IOException("Empty Ossie document");
+        }
+        if (isJson || content.trim().startsWith("{")) {
+            return JSON_MAPPER.readValue(content, Map.class);
+        }
+        Object loaded = newSafeLoader().load(content);
+        if (loaded == null) {
+            throw new IOException("Empty YAML document");
+        }
+        if (!(loaded instanceof Map)) {
+            throw new IOException("Expected YAML mapping at root");
+        }
+        return (Map<String, Object>) loaded;
+    }
+
+    public static OssieModel parseOssie(String content) throws IOException {
+        return JSON_MAPPER.convertValue(parseAsMap(content, false), OssieModel.class);
+    }
+
+    public static KylinSidecarBinding parseSidecar(String content) throws IOException {
+        return JSON_MAPPER.convertValue(parseAsMap(content, false), KylinSidecarBinding.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> readAsMap(Path path) throws IOException {
+        String content = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+        String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        return parseAsMap(content, name.endsWith(".json"));
+    }
+
+    public static OssieModel readOssie(Path path) throws IOException {
+        Map<String, Object> map = readAsMap(path);
+        return JSON_MAPPER.convertValue(map, OssieModel.class);
+    }
+
+    public static void writeOssie(OssieModel model, Path outPath) throws IOException {
+        ensureParent(outPath);
+        String name = outPath.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".json")) {
+            Files.write(outPath, JSON_MAPPER.writeValueAsBytes(model));
+            return;
+        }
+        Files.write(outPath, toOssieYaml(model).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String toOssieYaml(OssieModel model) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> asMap = JSON_MAPPER.convertValue(model, Map.class);
+        String header = "# yaml-language-server: $schema=https://raw.githubusercontent.com/apache/ossie/main/core-spec/ossie-schema.json\n"
+                + "# Generated by kylin-ossie-converter (Apache Ossie spec " + OssieModel.SPEC_VERSION + ")\n\n";
+        return header + newDumper().dump(asMap);
+    }
+
+    public static KylinSidecarBinding readSidecar(Path path) throws IOException {
+        Map<String, Object> map = readAsMap(path);
+        return JSON_MAPPER.convertValue(map, KylinSidecarBinding.class);
+    }
+
+    public static void writeSidecar(KylinSidecarBinding sidecar, Path outPath) throws IOException {
+        ensureParent(outPath);
+        String name = outPath.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".json")) {
+            Files.write(outPath, JSON_MAPPER.writeValueAsBytes(sidecar));
+            return;
+        }
+        Files.write(outPath, toSidecarYaml(sidecar).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String toSidecarYaml(KylinSidecarBinding sidecar) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> asMap = JSON_MAPPER.convertValue(sidecar, Map.class);
+        String header = "# Apache Kylin Sidecar Binding for Apache Ossie semantic model\n"
+                + "# Keeps physical build, partition, join-type, measure-impl, and governance configs separate from portable Ossie YAML.\n\n";
+        return header + newDumper().dump(asMap);
+    }
+
+    public static String toReportJson(ConversionReport report) throws IOException {
+        return JSON_MAPPER.writeValueAsString(report);
+    }
+
+    public static KylinModelJson readKylinModel(Path path) throws IOException {
+        byte[] bytes = Files.readAllBytes(path);
+        return JSON_MAPPER.readValue(bytes, KylinModelJson.class);
+    }
+
+    public static void writeKylinModel(KylinModelJson model, Path outPath) throws IOException {
+        ensureParent(outPath);
+        Files.write(outPath, JSON_MAPPER.writeValueAsBytes(model));
+    }
+
+    public static KylinModelJson.TableInfo readTableInfo(Path path) throws IOException {
+        return JSON_MAPPER.readValue(Files.readAllBytes(path), KylinModelJson.TableInfo.class);
+    }
+
+    public static KylinModelJson.ComputedColumn readComputedColumn(Path path) throws IOException {
+        return JSON_MAPPER.readValue(Files.readAllBytes(path), KylinModelJson.ComputedColumn.class);
+    }
+
+    public static void writeReport(ConversionReport report, Path outPath) throws IOException {
+        ensureParent(outPath);
+        Files.write(outPath, JSON_MAPPER.writeValueAsBytes(report));
+    }
+
+    public static Path defaultSidecarPath(Path ossieOutPath) {
+        String fileName = ossieOutPath.getFileName().toString();
+        String base = fileName;
+        for (String suffix : new String[] { ".ossie.yaml", ".ossie.yml", ".ossie.json", ".yaml", ".yml", ".json" }) {
+            if (fileName.toLowerCase(Locale.ROOT).endsWith(suffix)) {
+                base = fileName.substring(0, fileName.length() - suffix.length());
+                break;
+            }
+        }
+        String sidecarName = base + ".kylin.yaml";
+        Path parent = ossieOutPath.getParent();
+        return parent == null ? ossieOutPath.resolveSibling(sidecarName) : parent.resolve(sidecarName);
+    }
+
+    private static void ensureParent(Path outPath) throws IOException {
+        Path parent = outPath.getParent();
+        if (parent != null && !Files.exists(parent)) {
+            Files.createDirectories(parent);
+        }
+    }
+}
